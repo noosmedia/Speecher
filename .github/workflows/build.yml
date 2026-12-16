@@ -186,7 +186,10 @@ jobs:
         timeout-minutes: 10
         env:
           SPEECHER_TESTMODELL: ${{ runner.temp }}/ggml-tiny.bin
-        run: dist-mac/Speecher.app/Contents/MacOS/Speecher --selbsttest "$GITHUB_WORKSPACE/selbsttest-macos"
+        run: |
+          swiftc -o "$RUNNER_TEMP/einfuegeziel" tools/einfuegeziel.swift
+          export SPEECHER_EINFUEGEZIEL="$RUNNER_TEMP/einfuegeziel"
+          dist-mac/Speecher.app/Contents/MacOS/Speecher --selbsttest "$GITHUB_WORKSPACE/selbsttest-macos"
 
       - uses: actions/upload-artifact@v4
         if: always()
