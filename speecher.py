@@ -297,9 +297,35 @@ def mikrofone():
             if ".monitor" not in s["name"]]
 
 
+_TASTENNAMEN = {
+    "space": "Leertaste", "Return": "Eingabe", "Tab": "Tab", "BackSpace": "Rücktaste",
+    "Escape": "Esc", "Delete": "Entf", "Insert": "Einfg", "Home": "Pos1", "End": "Ende",
+    "Page_Up": "Bild auf", "Prior": "Bild auf", "Page_Down": "Bild ab", "Next": "Bild ab",
+    "Left": "Links", "Right": "Rechts", "Up": "Hoch", "Down": "Runter", "Pause": "Pause",
+    "Print": "Druck", "Menu": "Menü", "Scroll_Lock": "Rollen",
+}
+
+
 def kuerzel_text(accel):
     key, mods = Gtk.accelerator_parse(accel)
-    return Gtk.accelerator_get_label(key, mods) if key else accel
+    if not key:
+        return accel
+    if not EIGENE_TASTE:
+        return Gtk.accelerator_get_label(key, mods)
+    # Windows/macOS: in Worten statt Sonderzeichen (die Mac-Zeichen ⌃⌥ fehlen in
+    # der Schrift der Pille und erschienen dort als Kästchen)
+    m = Gdk.ModifierType
+    befehl = m.META_MASK | m.SUPER_MASK | (m.MOD2_MASK if IST_MAC else 0)
+    teile = [name for maske, name in (
+        (m.CONTROL_MASK, "Ctrl" if IST_MAC else "Strg"),
+        (m.MOD1_MASK, "Option" if IST_MAC else "Alt"),
+        (m.SHIFT_MASK, "Umschalt"),
+        (befehl, "Cmd" if IST_MAC else "Win")) if mods & maske]
+    name = Gdk.keyval_name(key) or ""
+    u = Gdk.keyval_to_unicode(key)
+    taste = _TASTENNAMEN.get(name) or (chr(u).upper() if u and chr(u).isprintable()
+                                       and not chr(u).isspace() else name)
+    return "+".join(teile + [taste])
 
 
 # ---------------- Farben und Design ----------------
@@ -2556,6 +2582,8 @@ class App:
         self.menue.show_all()
         if XApp:
             self.tray.set_secondary_menu(self.menue)
+        if IST_MAC:
+            pf.nur_menueleiste()  # kein Symbol im Dock
         self.tray_aktualisieren()
 
     def _von_taste(self):
@@ -2627,6 +2655,8 @@ class App:
         self.pille.umschalten()
 
     def einstellungen_zeigen(self):
+        if IST_MAC:
+            pf.nach_vorne()  # sonst bekommt das Fenster keine Tastatureingaben
         if self.einstellungen:
             self.einstellungen.zeigen()
         else:

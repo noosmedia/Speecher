@@ -143,6 +143,14 @@ def selbsttest(sp, ordner):
         return True, f"eingebettet={eingebettet}"
     pruefe("Symbol in der Taskleiste setzen", leiste)
 
+    if sp.IST_MAC:
+        pruefe("Kein Symbol im Dock", lambda: (sp.pf.nur_in_menueleiste_aktiv(), ""))
+
+    def tastentext():
+        text = sp.kuerzel_text(app.konfig["tastenkuerzel"])
+        return all(z.isascii() or z in "äöüÄÖÜß" for z in text), text
+    pruefe("Tastenkombination als lesbarer Text", tastentext)
+
     # ------------------------------------------------ Mikrofone (nur Info)
     def mikros():
         liste = sp.mikrofone()
@@ -225,6 +233,8 @@ def selbsttest(sp, ordner):
             feld = Gtk.Entry()
             fenster.add(feld)
             fenster.set_default_size(420, 60)
+            if sp.IST_MAC:
+                sp.pf.nach_vorne()
             fenster.show_all()
             fenster.present()
             warte(1.0)

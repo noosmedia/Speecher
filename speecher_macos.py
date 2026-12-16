@@ -298,3 +298,45 @@ def befehle_empfangen(port_datei, ausfuehren):
 
     threading.Thread(target=schleife, daemon=True).start()
     return server
+
+
+# ---------------------------------------------------------------- Dock und Vordergrund
+_objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+_objc.objc_getClass.restype = ctypes.c_void_p
+_objc.objc_getClass.argtypes = [ctypes.c_char_p]
+_objc.sel_registerName.restype = ctypes.c_void_p
+_objc.sel_registerName.argtypes = [ctypes.c_char_p]
+
+
+def _nachricht(ziel, name, *args, argtypes=(), restype=ctypes.c_void_p):
+    """Objective-C-Nachricht senden (objc_msgSend mit passender Signatur)."""
+    funktion = ctypes.cast(_objc.objc_msgSend,
+                           ctypes.CFUNCTYPE(restype, ctypes.c_void_p, ctypes.c_void_p, *argtypes))
+    return funktion(ziel, _objc.sel_registerName(name.encode("ascii")), *args)
+
+
+def _nsapp():
+    return _nachricht(_objc.objc_getClass(b"NSApplication"), "sharedApplication")
+
+
+def nur_menueleiste():
+    """Kein Symbol im Dock, nur in der Menüleiste (NSApplicationActivationPolicyAccessory)."""
+    try:
+        _nachricht(_nsapp(), "setActivationPolicy:", 1, argtypes=(ctypes.c_long,),
+                   restype=ctypes.c_bool)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def nach_vorne():
+    """Speecher in den Vordergrund holen (für Fenster, die Tastatureingaben brauchen)."""
+    try:
+        _nachricht(_nsapp(), "activateIgnoringOtherApps:", True, argtypes=(ctypes.c_bool,),
+                   restype=None)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def nur_in_menueleiste_aktiv():
+    """True, wenn Speecher kein Dock-Symbol hat (für den Selbsttest)."""
+    return _nachricht(_nsapp(), "activationPolicy", restype=ctypes.c_long) == 1
