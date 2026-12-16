@@ -13,6 +13,8 @@ Für die Spracherkennung muss SPEECHER_TESTMODELL auf ein Whisper-Modell zeigen
 
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
@@ -28,10 +30,21 @@ def warte(sekunden):
         time.sleep(0.02)
 
 
+IST_MAC = sys.platform == "darwin"
+
+
 def foto(fenster, pfad):
+    """Bildschirmfoto eines Fensters. Unter macOS ist das nur eine Zusatzinfo:
+    True, sobald das Fenster sichtbar ist (das Foto braucht dort eine Freigabe)."""
     gw = fenster.get_window()
     if gw is None:
         return False
+    if IST_MAC:
+        _, x, y = gw.get_origin()
+        subprocess.run(["screencapture", "-x", "-R",
+                        f"{x},{y},{gw.get_width()},{gw.get_height()}", pfad],
+                       capture_output=True, timeout=20)
+        return fenster.get_visible()
     w, h = gw.get_width(), gw.get_height()
     # Ausschnitt aus dem ganzen Bildschirm: unter Windows liefern durchsichtige
     # Fenster direkt abfotografiert nur eine weiße Fläche
@@ -49,8 +62,11 @@ def selbsttest(sp, ordner):
     log = open(os.path.join(ordner, "selbsttest.txt"), "w", encoding="utf-8")
 
     def melde(name, ok, info=""):
-        ergebnisse.append(ok)
-        zeile = f"{'OK    ' if ok else 'FEHLER'} {name}: {info}"
+        """ok: True, False oder None (nicht prüfbar, zählt nicht mit)."""
+        if ok is not None:
+            ergebnisse.append(ok)
+        status = "NICHT PRÜFBAR" if ok is None else "OK    " if ok else "FEHLER"
+        zeile = f"{status} {name}: {info}"
         log.write(zeile + "\n")
         log.flush()
         try:
@@ -66,11 +82,11 @@ def selbsttest(sp, ordner):
         melde(name, ok, info)
         return ok
 
-    melde("Version", True, f"Speecher {sp.VERSION}, System: {'Windows' if sp.IST_WINDOWS else 'Linux'}")
+    melde("Version", True, f"Speecher {sp.VERSION}, System: {'Windows' if sp.IST_WINDOWS else 'macOS' if sp.IST_MAC else 'Linux'}")
     melde("whisper-cli vorhanden", os.path.isfile(sp.WHISPER_CLI), sp.WHISPER_CLI)
     melde("Testaufnahme vorhanden", os.path.isfile(sp.TESTAUFNAHME), sp.TESTAUFNAHME)
 
-    if not sp.IST_WINDOWS:
+    if not sp.EIGENE_TASTE:
         # Unter Linux nicht die echten Tastenkürzel und den Autostart des Benutzers ändern
         sp.setze_kuerzel = lambda *_: None
         sp.setze_autostart = lambda *_: None
@@ -134,8 +150,27 @@ def selbsttest(sp, ordner):
     pruefe("Mikrofone abfragen", mikros)
 
     # ------------------------------------------------ Tastenkombination
-    if sp.IST_WINDOWS:
-        win = sp.win
+    tasten_senden = True
+    if sp.IST_MAC and not sp.pf.einfuegen_erlaubt():
+        tasten_senden = False
+        grund = "macOS erlaubt diesem Prozess keine künstlichen Tastendrücke (Bedienungshilfen)"
+        melde("Tastenkombination löst Aufnahme aus", None, grund)
+        melde("Text mit Cmd+V einfügen", None, grund)
+    if sp.EIGENE_TASTE and tasten_senden:
+        pf = sp.pf
+
+        def druecken(mods, vk):
+            if sp.IST_MAC:
+                flags = sum(f for m, f in ((pf.CONTROL_KEY, pf.FLAG_STRG),
+                                           (pf.OPTION_KEY, pf.FLAG_ALT),
+                                           (pf.SHIFT_KEY, pf.FLAG_UMSCHALT),
+                                           (pf.CMD_KEY, pf.FLAG_BEFEHL)) if mods & m)
+                pf.tasten_druecken(vk, flags)
+            else:
+                tasten = [t for m, t in ((pf.MOD_CONTROL, 0x11), (pf.MOD_ALT, 0x12),
+                                          (pf.MOD_SHIFT, 0x10), (pf.MOD_WIN, 0x5B))
+                          if mods & m] + [vk]
+                pf.tasten_druecken(*tasten)
 
         def taste():
             angemeldet = sp.aktuelles_kuerzel()
@@ -145,11 +180,7 @@ def selbsttest(sp, ordner):
             alt = app.pille.umschalten
             app.pille.umschalten = lambda: zaehler.append(1)
             try:
-                mods, vk = sp.win_tasten(angemeldet)
-                tasten = [t for m, t in ((win.MOD_CONTROL, 0x11), (win.MOD_ALT, 0x12),
-                                          (win.MOD_SHIFT, 0x10), (win.MOD_WIN, 0x5B))
-                          if mods & m] + [vk]
-                win.tasten_druecken(*tasten)
+                druecken(*sp.win_tasten(angemeldet))
                 warte(1.5)
             finally:
                 app.pille.umschalten = alt
@@ -188,7 +219,7 @@ def selbsttest(sp, ordner):
     pruefe("Modell-Download über HTTPS", https)
 
     # ------------------------------------------------ Einfügen
-    if sp.IST_WINDOWS:
+    if sp.EIGENE_TASTE and tasten_senden:
         def einfuegen():
             fenster = Gtk.Window(title="Speecher Einfügetest")
             feld = Gtk.Entry()
@@ -202,18 +233,22 @@ def selbsttest(sp, ordner):
             ablage.set_text("Speecher Test 123", -1)
             ablage.store()
             warte(0.5)
-            sp.win.einfuegen()
+            sp.pf.einfuegen()
             warte(1.0)
             text = feld.get_text()
             foto(fenster, os.path.join(ordner, "einfuegen.png"))
             fenster.destroy()
             return text == "Speecher Test 123", f"Feld enthält: {text!r}"
-        pruefe("Text mit Strg+V einfügen", einfuegen)
+        pruefe("Text mit Cmd+V einfügen" if sp.IST_MAC else "Text mit Strg+V einfügen", einfuegen)
 
     # ------------------------------------------------ Gesamtbild
     def bildschirm():
         app.pille.zeigen()
         warte(0.8)
+        if IST_MAC:
+            r = subprocess.run(["screencapture", "-x", os.path.join(ordner, "bildschirm.png")],
+                               capture_output=True, text=True, timeout=30)
+            return None, f"screencapture Rückgabe {r.returncode} {r.stderr.strip()[:100]}"
         wurzel = Gdk.get_default_root_window()
         bild = Gdk.pixbuf_get_from_window(wurzel, 0, 0, wurzel.get_width(), wurzel.get_height())
         if bild is None:
@@ -225,7 +260,7 @@ def selbsttest(sp, ordner):
     alle = all(ergebnisse)
     melde("GESAMT", alle, f"{sum(ergebnisse)}/{len(ergebnisse)} bestanden")
     log.close()
-    if sp.IST_WINDOWS and sp._WIN_TASTE:
+    if sp.EIGENE_TASTE and sp._WIN_TASTE:
         sp._WIN_TASTE.stoppen()
     GLib.idle_add(Gtk.main_quit)
     return 0 if alle else 1

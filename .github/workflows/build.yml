@@ -148,9 +148,60 @@ jobs:
           name: speecher-windows
           path: dist/*
 
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pakete installieren (Homebrew)
+        run: brew install gtk+3 pygobject3 librsvg adwaita-icon-theme cmake
+
+      - name: Python mit GTK wählen
+        run: |
+          PY=""
+          for p in $(ls "$(brew --prefix)"/bin/python3.* | grep -E 'python3\.[0-9]+$' | sort -t. -k2 -n -r); do
+            if "$p" -c "import gi; gi.require_version('Gtk', '3.0'); from gi.repository import Gtk" 2>/dev/null; then
+              PY="$p"; break
+            fi
+          done
+          test -n "$PY"
+          echo "Python: $PY"
+          "$PY" -m venv --system-site-packages "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pyinstaller sounddevice certifi
+          echo "VPY=$RUNNER_TEMP/venv/bin/python" >> "$GITHUB_ENV"
+
+      - name: whisper.cpp bauen
+        run: packaging/macos/build-whisper.sh "$RUNNER_TEMP/whisper-bin"
+
+      - name: App und DMG bauen
+        run: packaging/macos/build.sh "$RUNNER_TEMP/whisper-bin/whisper-cli" "$VPY"
+
+      - name: Testmodell laden
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/ggml-tiny.bin" "$TESTMODELL_URL"
+          echo "$TESTMODELL_SHA256  $RUNNER_TEMP/ggml-tiny.bin" | shasum -a 256 -c -
+
+      - name: Selbsttest (macOS)
+        timeout-minutes: 10
+        env:
+          SPEECHER_TESTMODELL: ${{ runner.temp }}/ggml-tiny.bin
+        run: dist-mac/Speecher.app/Contents/MacOS/Speecher --selbsttest "$GITHUB_WORKSPACE/selbsttest-macos"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selbsttest-macos
+          path: selbsttest-macos
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: speecher-macos
+          path: dist/*.dmg
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows]
+    needs: [linux, windows, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write

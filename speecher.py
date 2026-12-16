@@ -42,8 +42,15 @@ gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk  # noqa: E402
 
 IST_WINDOWS = sys.platform == "win32"
+IST_MAC = sys.platform == "darwin"
+# Windows und macOS: Speecher meldet die Tastenkombination selbst beim System an,
+# zweiter Start reicht den Befehl über einen lokalen Socket weiter
+EIGENE_TASTE = IST_WINDOWS or IST_MAC
 if IST_WINDOWS:
-    import speecher_windows as win  # noqa: E402
+    import speecher_windows as pf  # noqa: E402
+    XApp = None
+elif IST_MAC:
+    import speecher_macos as pf  # noqa: E402
     XApp = None
 else:
     try:  # Symbol neben der Uhr unter Cinnamon/MATE/Xfce; sonst Gtk.StatusIcon
@@ -54,12 +61,14 @@ else:
 
 VERSION = "1.6.0"
 HOME = os.path.expanduser("~")
-GEFROREN = getattr(sys, "frozen", False)  # als .exe gebaut (PyInstaller)
+GEFROREN = getattr(sys, "frozen", False)  # mit PyInstaller gebaut (.exe / .app)
 PROGRAMM = sys.executable if GEFROREN else os.path.abspath(__file__)
 PROGRAMM_ORDNER = os.path.dirname(PROGRAMM)
 RESSOURCEN = getattr(sys, "_MEIPASS", PROGRAMM_ORDNER)
 if IST_WINDOWS:
     STARTBEFEHL = f'"{PROGRAMM}"' if GEFROREN else f'"{sys.executable}" "{PROGRAMM}"'
+elif IST_MAC:
+    STARTBEFEHL = PROGRAMM
 else:
     STARTBEFEHL = os.environ.get("APPIMAGE") or os.environ.get("SPEECHER_START") or PROGRAMM
 APP_SYMBOL = os.path.join(RESSOURCEN, "speecher.svg")
@@ -85,6 +94,8 @@ THREADS = str(max(2, min(12, (os.cpu_count() or 4) - 2)))
 if IST_WINDOWS:
     KONFIG_ORDNER = os.path.join(os.environ.get("APPDATA", HOME), "Speecher")
     DATENORDNER = os.path.join(os.environ.get("LOCALAPPDATA", HOME), "Speecher")
+elif IST_MAC:
+    KONFIG_ORDNER = DATENORDNER = os.path.join(HOME, "Library/Application Support/Speecher")
 else:
     KONFIG_ORDNER = os.path.join(HOME, ".config/speecher")
     DATENORDNER = os.path.join(HOME, ".local/share/speecher")
@@ -92,7 +103,8 @@ KONFIG = os.path.join(KONFIG_ORDNER, "einstellungen.json")
 VERLAUF = os.path.join(DATENORDNER, "verlauf.txt")
 MESSUNGEN = os.path.join(DATENORDNER, "messungen.json")
 MODELL_ORDNER = [os.path.join(DATENORDNER, "modelle")]
-PORTDATEI = os.path.join(DATENORDNER, "instanz.port")  # nur Windows
+PORTDATEI = os.path.join(DATENORDNER, "instanz.port")  # Windows und macOS
+SPERRDATEI = os.path.join(DATENORDNER, "instanz.lock")  # nur macOS
 AUTOSTART = os.path.join(HOME, ".config/autostart/speecher.desktop")
 PIDDATEI = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "speecher.pid")
 # frühere Namen (App hieß bis Version 1.4.2 „Diktat“): werden beim Start übernommen
@@ -164,8 +176,9 @@ FARBVORLAGEN = ["#ff6b6b", "#ff9f43", "#feca57", "#1dd1a1", "#48dbfb",
                 "#54a0ff", "#a78bfa", "#f368e0"]
 
 STANDARD = {
-    # Windows: eigene Vorgabe Strg+Alt+Leertaste
-    "tastenkuerzel": "<Control><Alt>space" if IST_WINDOWS else "<Super><Shift>d",
+    # Vorgaben je System: Windows Strg+Alt+Leertaste, macOS Ctrl+Option+D
+    "tastenkuerzel": ("<Control><Alt>space" if IST_WINDOWS else
+                      "<Control><Alt>d" if IST_MAC else "<Super><Shift>d"),
     "mikrofon": "",
     "modell": "ggml-small.bin",
     "sprache": "de",
@@ -256,8 +269,8 @@ def whisper_aufruf(modell, wav, sprache, timeout=900):
     Pfaden (whisper-cli kann sonst Pfade mit Umlauten nicht öffnen)."""
     extra = {}
     if IST_WINDOWS:
-        modell, wav = win.kurzer_pfad(modell), win.kurzer_pfad(wav)
-        extra["creationflags"] = win.CREATE_NO_WINDOW
+        modell, wav = pf.kurzer_pfad(modell), pf.kurzer_pfad(wav)
+        extra["creationflags"] = pf.CREATE_NO_WINDOW
     return subprocess.run([WHISPER_CLI, "-m", modell, "-f", wav, "-l", sprache,
                            "-t", THREADS, "-nt", "-np"], capture_output=True, text=True,
                           encoding="utf-8", errors="replace", timeout=timeout, **extra)
@@ -274,8 +287,8 @@ def ssl_kontext():
 
 
 def mikrofone():
-    if IST_WINDOWS:
-        return win.mikrofone()
+    if EIGENE_TASTE:
+        return pf.mikrofone()
     try:
         daten = json.loads(run(["pactl", "-f", "json", "list", "sources"]) or "[]")
     except ValueError:
@@ -315,7 +328,9 @@ def helligkeit(rgb):
 def ist_dunkel(k):
     if k.get("design") == "auto":
         if IST_WINDOWS:
-            return win.apps_dunkel()
+            return pf.apps_dunkel()
+        if IST_MAC:
+            return pf.ist_dunkel()
         thema = run(["gsettings", "get", "org.cinnamon.desktop.interface", "gtk-theme"]).lower()
         return "dark" in thema
     return k.get("design", "dunkel") != "hell"
@@ -547,7 +562,7 @@ def eigener_kuerzel_eintrag():
 
 
 def kuerzel_befehl():
-    if IST_WINDOWS:
+    if EIGENE_TASTE:
         return _befehl_text()
     name = eigener_kuerzel_eintrag()
     return run(["dconf", "read", f"{KB_SCHEMA_PFAD}{name}/command"]) if name else ""
@@ -559,7 +574,7 @@ def _befehl_text():
 
 
 def aktuelles_kuerzel():
-    if IST_WINDOWS:
+    if EIGENE_TASTE:
         return _WIN_KUERZEL
     name = eigener_kuerzel_eintrag()
     if not name:
@@ -573,7 +588,7 @@ def aktuelles_kuerzel():
 
 
 def setze_kuerzel(accel):
-    if IST_WINDOWS:
+    if EIGENE_TASTE:
         return _win_setze_kuerzel(accel)
     name = eigener_kuerzel_eintrag()
     liste = _custom_liste()
@@ -596,7 +611,7 @@ def setze_kuerzel(accel):
 
 
 def kuerzel_konflikt(accel):
-    if IST_WINDOWS:
+    if EIGENE_TASTE:
         return _win_kuerzel_konflikt(accel)
     key, mods = Gtk.accelerator_parse(accel)
     eigen = eigener_kuerzel_eintrag()
@@ -622,10 +637,10 @@ def kuerzel_konflikt(accel):
     return None
 
 
-# ---------------- Windows-Tastenkürzel (RegisterHotKey) ----------------
-# Unter Windows meldet Speecher die Tastenkombination selbst beim System an.
+# ---------------- eigene Tastenkürzel (Windows: RegisterHotKey, macOS: Carbon) ----------------
+# Unter Windows und macOS meldet Speecher die Tastenkombination selbst beim System an.
 # Die Funktionen oben verzweigen hierher.
-_WIN_TASTE = None      # win.GlobaleTaste, wird in App angelegt
+_WIN_TASTE = None      # pf.GlobaleTaste, wird in App angelegt
 _WIN_KUERZEL = None    # zurzeit angemeldete Kombination (GTK-Schreibweise)
 
 
@@ -633,9 +648,19 @@ def win_tasten(accel):
     key, mods = Gtk.accelerator_parse(accel)
     if not key:
         return 0, 0
-    u = Gdk.keyval_to_unicode(key)
     m = Gdk.ModifierType
-    return win.tasten_code(Gdk.keyval_name(key) or "", chr(u) if u else "",
+    if IST_MAC:
+        code = None
+        ok, eintraege = Gdk.Keymap.get_for_display(Gdk.Display.get_default()) \
+            .get_entries_for_keyval(key)
+        if ok and eintraege:
+            code = eintraege[0].keycode
+        return pf.tasten_code(Gdk.keyval_name(key) or "", code,
+                              bool(mods & m.CONTROL_MASK), bool(mods & m.SHIFT_MASK),
+                              bool(mods & m.MOD1_MASK),
+                              bool(mods & (m.META_MASK | m.SUPER_MASK | m.MOD2_MASK)))
+    u = Gdk.keyval_to_unicode(key)
+    return pf.tasten_code(Gdk.keyval_name(key) or "", chr(u) if u else "",
                            bool(mods & m.CONTROL_MASK), bool(mods & m.SHIFT_MASK),
                            bool(mods & m.MOD1_MASK), bool(mods & m.SUPER_MASK))
 
@@ -648,17 +673,17 @@ def _win_setze_kuerzel(accel):
 
 def _win_kuerzel_konflikt(accel):
     mods, vk = win_tasten(accel)
-    if not vk:
+    if vk is None or (IST_WINDOWS and not vk):
         return "nicht unterstützte Taste"
     if accel == _WIN_KUERZEL and _WIN_TASTE and _WIN_TASTE.thread:
         return None
-    return None if win.kuerzel_frei(mods, vk) else "Windows oder ein anderes Programm"
+    return None if pf.kuerzel_frei(mods, vk) else "das System oder ein anderes Programm"
 
 
 def kuerzel_pausieren(an):
     """Während eine neue Kombination aufgenommen wird, darf die alte unter
     Windows nicht angemeldet sein, sonst kommt sie im Fenster nicht an."""
-    if IST_WINDOWS and _WIN_TASTE:
+    if EIGENE_TASTE and _WIN_TASTE:
         if an:
             _WIN_TASTE.stoppen()
         elif _WIN_KUERZEL:
@@ -667,7 +692,10 @@ def kuerzel_pausieren(an):
 
 def setze_autostart(an):
     if IST_WINDOWS:
-        win.setze_autostart(an, f"{STARTBEFEHL} --hintergrund")
+        pf.setze_autostart(an, f"{STARTBEFEHL} --hintergrund")
+        return
+    if IST_MAC:
+        pf.setze_autostart(an and GEFROREN, PROGRAMM)
         return
     try:
         os.remove(ALT_AUTOSTART)
@@ -689,7 +717,7 @@ def setze_autostart(an):
 
 def umzug_von_diktat():
     """Eine noch laufende alte „Diktat“-Instanz beenden, dann ihre Daten übernehmen."""
-    if IST_WINDOWS:
+    if EIGENE_TASTE:
         return
     try:
         with open(ALT_PIDDATEI) as f:
@@ -988,9 +1016,9 @@ class Pille:
         self.roh_baender = [0.0] * len(BAENDER_HZ)
         self.baender = [0.0] * len(BAENDER_HZ)
         self.spitze = 0.5
-        if IST_WINDOWS:
+        if EIGENE_TASTE:
             try:
-                self.proc = win.Aufnahme(self.app.konfig.get("mikrofon") or "", RATE,
+                self.proc = pf.Aufnahme(self.app.konfig.get("mikrofon") or "", RATE,
                                          self._block)
                 self.proc.starten()
             except OSError:
@@ -1031,7 +1059,7 @@ class Pille:
 
     def _aufnahme_beenden(self):
         proc, self.proc = self.proc, None
-        if proc and IST_WINDOWS:
+        if proc and EIGENE_TASTE:
             proc.stoppen()
         elif proc:
             proc.terminate()
@@ -1092,7 +1120,13 @@ class Pille:
         ablage = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
         ablage.set_text(text, -1)
         ablage.store()
-        if self.app.konfig.get("einfuegen", True):
+        if IST_MAC and self.app.konfig.get("einfuegen", True) and not pf.einfuegen_erlaubt():
+            # macOS: Tastendrücke senden geht erst nach Freigabe unter „Bedienungshilfen“
+            if not self.app.freigabe_gezeigt:
+                self.app.freigabe_gezeigt = True
+                pf.freigabe_oeffnen()
+            self._melden("fertig", "In der Zwischenablage")
+        elif self.app.konfig.get("einfuegen", True):
             GLib.timeout_add(120, self._einfuegen)
             self._melden("fertig", "Eingefügt")
         else:
@@ -1100,8 +1134,8 @@ class Pille:
         return False
 
     def _einfuegen(self):
-        if IST_WINDOWS:
-            win.einfuegen()
+        if EIGENE_TASTE:
+            pf.einfuegen()
             return False
         klasse = ""
         fid = run(["xdotool", "getactivewindow"])
@@ -2474,8 +2508,9 @@ class App:
         os.makedirs(DATENORDNER, exist_ok=True)
         erster_start = not os.path.exists(KONFIG)
         self.konfig = lade_konfig()
-        if IST_WINDOWS:
-            _WIN_TASTE = win.GlobaleTaste(lambda: GLib.idle_add(self._von_taste))
+        self.freigabe_gezeigt = False
+        if EIGENE_TASTE:
+            _WIN_TASTE = pf.GlobaleTaste(lambda: GLib.idle_add(self._von_taste))
         vorhanden = aktuelles_kuerzel()
         if vorhanden:
             if vorhanden != self.konfig["tastenkuerzel"]:
@@ -2495,7 +2530,7 @@ class App:
 
         self.tray_bilder = {}
         self.win_symbole = {}
-        if not IST_WINDOWS:
+        if not EIGENE_TASTE:
             try:
                 self.tray_bilder = tray_symbole()
             except OSError:
@@ -2534,7 +2569,8 @@ class App:
 
     def _win_symbol(self, zustand):
         """Taskleiste hell: dunkles Mikrofon, Taskleiste dunkel: weißes."""
-        farbe = "#ffffff" if win.taskleiste_dunkel() else "#1f1f1f"
+        dunkel = pf.taskleiste_dunkel() if IST_WINDOWS else pf.ist_dunkel()
+        farbe = "#ffffff" if dunkel else "#1f1f1f"
         schluessel = (zustand if zustand in TRAY_KAPSEL else "", farbe)
         if schluessel not in self.win_symbole:
             self.win_symbole[schluessel] = mikrofon_pixbuf(32, farbe, TRAY_KAPSEL.get(zustand))
@@ -2548,7 +2584,7 @@ class App:
 
     def tray_aktualisieren(self):
         z = self.pille.zustand
-        if IST_WINDOWS:
+        if EIGENE_TASTE:
             self.tray.set_from_pixbuf(self._win_symbol(z))
         elif z in self.tray_bilder:
             if XApp:
@@ -2601,15 +2637,18 @@ class App:
             open(VERLAUF, "a").close()
         if IST_WINDOWS:
             os.startfile(VERLAUF)  # noqa: S606
+        elif IST_MAC:
+            subprocess.Popen(["open", "-t", VERLAUF])
         else:
             subprocess.Popen(["xdg-open", VERLAUF])
 
 
-def _main_windows(arg):
+def _main_eigen(arg):
+    """Start unter Windows und macOS."""
     os.makedirs(DATENORDNER, exist_ok=True)
-    if win.schon_gestartet():
+    if pf.schon_gestartet(SPERRDATEI):
         for _ in range(20):  # die erste Instanz braucht beim Start einen Moment
-            if win.befehl_senden(PORTDATEI, arg):
+            if pf.befehl_senden(PORTDATEI, arg):
                 break
             time.sleep(0.25)
         return 0
@@ -2620,7 +2659,7 @@ def _main_windows(arg):
                   "--hintergrund": lambda: None}.get(a, app.pille_zeigen)
         GLib.idle_add(lambda: (aktion(), False)[1])
 
-    win.befehle_empfangen(PORTDATEI, ausfuehren)
+    pf.befehle_empfangen(PORTDATEI, ausfuehren)
     _start_aktionen(app, arg)
     try:
         Gtk.main()
@@ -2649,8 +2688,8 @@ def main():
         from selbsttest import selbsttest
         return selbsttest(sys.modules[__name__],
                           sys.argv[2] if len(sys.argv) > 2 else "selbsttest")
-    if IST_WINDOWS:
-        return _main_windows(arg)
+    if EIGENE_TASTE:
+        return _main_eigen(arg)
     pid = laufende_instanz()
     if pid:
         signale = {"--umschalten": signal.SIGUSR1, "--einstellungen": signal.SIGUSR2,

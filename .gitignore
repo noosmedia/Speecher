@@ -6,3 +6,5 @@ build/
 build-win/
 selbsttest*/
 *.part
+dist-mac/
+build-mac/

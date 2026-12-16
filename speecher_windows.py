@@ -323,7 +323,7 @@ kernel32.CreateMutexW.restype = wt.HANDLE
 _MUTEX = None
 
 
-def schon_gestartet():
+def schon_gestartet(_sperrdatei=None):
     global _MUTEX
     _MUTEX = kernel32.CreateMutexW(None, False, "Local\\SpeecherEinzelinstanz")
     return ctypes.get_last_error() == ERROR_ALREADY_EXISTS
