@@ -18,7 +18,7 @@
 
 ## Was ist Speecher?
 
-Speecher ist ein kleines Diktier-Werkzeug für **Linux** und **Windows**. Eine schwebende
+Speecher ist ein kleines Diktier-Werkzeug für **Linux**, **Windows** und **macOS**. Eine schwebende
 „Pille“ zeigt beim Sprechen eine animierte Welle. Die Spracherkennung macht
 [whisper.cpp](https://github.com/ggml-org/whisper.cpp) mit den Whisper-Modellen von OpenAI –
 komplett auf deinem eigenen Rechner. Deine Aufnahmen verlassen den Rechner nicht.
@@ -27,7 +27,7 @@ komplett auf deinem eigenen Rechner. Deine Aufnahmen verlassen den Rechner nicht
 - **Eine Tastenkombination** startet und stoppt die Aufnahme (frei wählbar).
 - **Animierte Pille** mit 8 Wellenformen, eigener Farbe, 4 Formen, Größe, Breite und Deckkraft.
 - **Helles und dunkles Design**, oder automatisch wie das System.
-- **Symbol in der Taskleiste** – während der Aufnahme rot, während der Umwandlung orange.
+- **Symbol in der Taskleiste / Menüleiste** – während der Aufnahme rot, während der Umwandlung orange.
 - **Modelle wählen:** von klein und schnell bis groß und genau, mit Beschreibung und eingebautem Tempotest.
 - **Verlauf:** Alles Diktierte wird zusätzlich in einer Textdatei gesammelt.
 - **Kostenlos und quelloffen** (MIT-Lizenz).
@@ -70,6 +70,27 @@ Speecher ist nicht digital signiert. Windows SmartScreen kann deshalb beim erste
 warnen – dann auf **„Weitere Informationen“ → „Trotzdem ausführen“** klicken.
 
 Vorgabe für die Tastenkombination unter Windows: **Strg + Alt + Leertaste**.
+
+### macOS (Apple-Prozessor M1 und neuer)
+
+| Datei | Wofür |
+|---|---|
+| `Speecher-…-macos-arm64.dmg` | Öffnen und Speecher in den Ordner „Programme“ ziehen |
+
+Speecher ist nicht bei Apple beglaubigt (das kostet ein kostenpflichtiges Entwicklerkonto).
+macOS blockiert deshalb den ersten Start. So geht es trotzdem:
+
+1. Speecher einmal öffnen – macOS meldet, dass die App nicht geöffnet werden kann.
+2. **Systemeinstellungen → Datenschutz & Sicherheit**, ganz unten bei Speecher auf **„Trotzdem öffnen“** klicken.
+
+Beim ersten Diktieren fragt macOS nach dem **Mikrofon** – erlauben. Damit Speecher den Text
+selbst einfügen kann, braucht es die Freigabe unter **Datenschutz & Sicherheit → Bedienungshilfen**
+(Speecher öffnet die Seite beim ersten Mal von selbst). Ohne diese Freigabe landet der Text in der
+Zwischenablage und lässt sich mit Cmd+V einfügen.
+
+Vorgabe für die Tastenkombination unter macOS: **Ctrl + Option + D**.
+Speecher erscheint oben in der Menüleiste, nicht im Dock.
+Macs mit Intel-Prozessor werden zurzeit nicht unterstützt.
 
 ### Linux
 
@@ -128,13 +149,15 @@ ein Modell auf deinem Rechner ist.
 | Einstellungen | `~/.config/speecher/` | `%APPDATA%\Speecher\` |
 | Modelle, Verlauf | `~/.local/share/speecher/` | `%LOCALAPPDATA%\Speecher\` |
 
+Unter macOS liegt alles in `~/Library/Application Support/Speecher/`.
+
 Beim Deinstallieren bleiben Modelle und Verlauf erhalten. Wer sie nicht mehr braucht,
 löscht den Ordner von Hand.
 
 ## Selbst bauen
 
 Die fertigen Pakete baut GitHub Actions (`.github/workflows/build.yml`) bei jeder
-Änderung. Dabei läuft auf Linux und Windows ein Selbsttest
+Änderung. Dabei läuft auf Linux, Windows und macOS ein Selbsttest
 (`speecher --selbsttest <ordner>`): Pille und Einstellungen öffnen, Symbol setzen,
 Spracherkennung mit einer Testaufnahme, Download über HTTPS, unter Windows zusätzlich
 Tastenkombination und Einfügen.
@@ -155,6 +178,13 @@ pyinstaller packaging/windows/speecher.spec
 Danach whisper.cpp (`whisper-cli.exe` und DLLs) nach `dist/Speecher/_internal/whisper/`
 legen. Den Installer baut Inno Setup aus `packaging/windows/speecher.iss`.
 
+**macOS** (Homebrew: `gtk+3 pygobject3 librsvg adwaita-icon-theme`, dazu PyInstaller und sounddevice):
+
+```bash
+packaging/macos/build-whisper.sh /tmp/whisper-bin
+packaging/macos/build.sh /tmp/whisper-bin/whisper-cli python3   # App und DMG nach dist/
+```
+
 Direkt aus dem Quellcode starten (Linux): `python3 speecher.py`
 
 ## Lizenz
@@ -166,15 +196,17 @@ Speecher steht unter der [MIT-Lizenz](LICENSE). Fremde Bestandteile und ihre Liz
 
 ## English
 
-**Speecher** is a small, free and open-source dictation tool for **Linux** and **Windows**.
+**Speecher** is a small, free and open-source dictation tool for **Linux**, **Windows** and **macOS**.
 Press a hotkey, speak, press it again – the text is typed where your cursor is.
 Speech recognition runs locally with [whisper.cpp](https://github.com/ggml-org/whisper.cpp)
 (OpenAI Whisper models); nothing is sent to the cloud.
 
 - Download: [Releases](https://github.com/noosmedia/Speecher/releases/latest) –
-  Windows installer or portable ZIP, Linux `.deb` or AppImage.
+  Windows installer or portable ZIP, macOS DMG (Apple silicon), Linux `.deb` or AppImage.
+- macOS: the app is not notarized – allow it once under System Settings → Privacy & Security
+  (“Open Anyway”), and grant Accessibility so it can paste.
 - First start: download a model in the settings (start with *Small*).
-- Default hotkey: Windows `Ctrl + Alt + Space`, Linux `Super + Shift + D` (changeable).
+- Default hotkey: Windows `Ctrl + Alt + Space`, macOS `Ctrl + Option + D`, Linux `Super + Shift + D` (changeable).
 - On Linux the hotkey is registered automatically on Cinnamon only; on other desktops,
   bind `speecher --umschalten` yourself. Auto-paste is built for X11 (not tested on Wayland).
 - The user interface is in German.

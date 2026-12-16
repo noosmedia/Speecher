@@ -125,7 +125,7 @@ def banner(app):
     cr.set_font_size(20)
     cr.set_source_rgba(0.97, 0.97, 1.0, 0.6)
     cr.move_to(66, 236)
-    cr.show_text("Linux  ·  Windows  ·  whisper.cpp")
+    cr.show_text("Linux  ·  Windows  ·  macOS  ·  whisper.cpp")
 
     app.konfig.update({"farbe": "#ff6b6b", "wellenform": "linien"})
     p1 = pille_flaeche(app, "aufnahme", pegel=sprechen)

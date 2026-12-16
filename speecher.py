@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Speecher – lokales Diktieren mit animierter Pille (Linux und Windows).
+"""Speecher – lokales Diktieren mit animierter Pille (Linux, Windows und macOS).
 
 Aufrufe:
   speecher                Pille anzeigen (ohne Aufnahme)
@@ -11,7 +11,7 @@ Aufrufe:
 
 Läuft schon eine Instanz, bekommt sie den Befehl weitergereicht
 (Linux: Signal SIGHUP = Pille zeigen, SIGUSR1 = umschalten, SIGUSR2 = Einstellungen;
-Windows: lokaler Socket).
+Windows und macOS: lokaler Socket).
 """
 
 import array
