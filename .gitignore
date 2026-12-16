@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+dist/
+dist-win/
+build/
+build-win/
+selbsttest*/
+*.part

@@ -1,0 +1,172 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # whisper.cpp für Windows: fertige Version der whisper.cpp-Entwickler (Release b5907)
+  WHISPER_WIN_URL: https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip
+  WHISPER_WIN_SHA256: ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b
+  # kleinstes Modell nur für den Selbsttest (nicht im Paket enthalten)
+  TESTMODELL_URL: https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin
+  TESTMODELL_SHA256: be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pakete installieren
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake git \
+            python3 python3-gi python3-gi-cairo python3-cairo gir1.2-gtk-3.0 \
+            fakeroot xvfb xauth curl
+
+      - name: whisper.cpp bauen
+        run: packaging/linux/build-whisper.sh "$RUNNER_TEMP/whisper-bin"
+
+      - name: AppImage und .deb bauen
+        run: packaging/linux/build.sh "$RUNNER_TEMP/whisper-bin"
+
+      - name: Testmodell laden
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/ggml-tiny.bin" "$TESTMODELL_URL"
+          echo "$TESTMODELL_SHA256  $RUNNER_TEMP/ggml-tiny.bin" | sha256sum -c -
+
+      - name: Selbsttest (AppImage)
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          SPEECHER_TESTMODELL: ${{ runner.temp }}/ggml-tiny.bin
+        run: |
+          export HOME="$RUNNER_TEMP/testhome" && mkdir -p "$HOME"
+          xvfb-run -a -s "-screen 0 1600x1000x24" \
+            dist/Speecher-*-x86_64.AppImage --selbsttest "$GITHUB_WORKSPACE/selbsttest-linux"
+
+      - name: .deb installieren und starten
+        run: |
+          sudo apt-get install -y ./dist/speecher_*_amd64.deb
+          speecher --version
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selbsttest-linux
+          path: selbsttest-linux
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: speecher-linux
+          path: |
+            dist/*.AppImage
+            dist/*.deb
+
+  windows:
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-python-gobject
+            mingw-w64-ucrt-x86_64-python-cairo
+            mingw-w64-ucrt-x86_64-python-certifi
+            mingw-w64-ucrt-x86_64-gtk3
+            mingw-w64-ucrt-x86_64-librsvg
+            mingw-w64-ucrt-x86_64-adwaita-icon-theme
+            mingw-w64-ucrt-x86_64-pyinstaller
+            mingw-w64-ucrt-x86_64-pyinstaller-hooks-contrib
+
+      - name: Programm bauen (PyInstaller)
+        shell: msys2 {0}
+        run: pyinstaller --noconfirm --distpath dist-win --workpath build-win packaging/windows/speecher.spec
+
+      - name: whisper.cpp dazulegen
+        run: |
+          $zip = "$env:RUNNER_TEMP\whisper-bin-x64.zip"
+          Invoke-WebRequest -Uri $env:WHISPER_WIN_URL -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:WHISPER_WIN_SHA256) { throw "Prüfsumme falsch: $hash" }
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\whisper"
+          $ziel = "dist-win\Speecher\_internal\whisper"
+          New-Item -ItemType Directory -Force $ziel | Out-Null
+          Copy-Item "$env:RUNNER_TEMP\whisper\Release\whisper-cli.exe", "$env:RUNNER_TEMP\whisper\Release\*.dll" $ziel
+          # Visual-C++-Laufzeit für whisper-cli.exe (app-lokal, von Microsoft zur Weitergabe freigegeben)
+          foreach ($dll in "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll") {
+            Copy-Item "$env:WINDIR\System32\$dll" $ziel
+          }
+          Get-ChildItem $ziel | Select-Object Name, Length | Format-Table -AutoSize
+
+      - name: Testmodell laden
+        run: |
+          Invoke-WebRequest -Uri $env:TESTMODELL_URL -OutFile "$env:RUNNER_TEMP\ggml-tiny.bin"
+          $hash = (Get-FileHash "$env:RUNNER_TEMP\ggml-tiny.bin" -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:TESTMODELL_SHA256) { throw "Prüfsumme falsch: $hash" }
+
+      - name: Selbsttest (Windows)
+        run: |
+          $env:SPEECHER_TESTMODELL = "$env:RUNNER_TEMP\ggml-tiny.bin"
+          $p = Start-Process -FilePath "dist-win\Speecher\Speecher.exe" `
+                 -ArgumentList "--selbsttest", "$env:GITHUB_WORKSPACE\selbsttest-windows" `
+                 -PassThru -Wait
+          Get-Content "selbsttest-windows\selbsttest.txt" -Encoding utf8
+          if ($p.ExitCode -ne 0) { throw "Selbsttest fehlgeschlagen (Rückgabewert $($p.ExitCode))" }
+
+      - name: Installer bauen (Inno Setup)
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          $version = (Select-String -Path speecher.py -Pattern '^VERSION = "(.*)"').Matches[0].Groups[1].Value
+          New-Item -ItemType Directory -Force dist | Out-Null
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$version" packaging\windows\speecher.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC fehlgeschlagen" }
+          Compress-Archive -Path "dist-win\Speecher" -DestinationPath "dist\Speecher-$version-windows-x64-portable.zip"
+          Get-ChildItem dist
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selbsttest-windows
+          path: selbsttest-windows
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: speecher-windows
+          path: dist/*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: speecher-*
+          path: release
+          merge-multiple: true
+      - name: Prüfsummen
+        run: cd release && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Release anlegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/* \
+            --title "Speecher ${GITHUB_REF_NAME#v}" \
+            --notes-file docs/release-notes.md
