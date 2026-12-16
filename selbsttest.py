@@ -33,7 +33,10 @@ def foto(fenster, pfad):
     if gw is None:
         return False
     w, h = gw.get_width(), gw.get_height()
-    bild = Gdk.pixbuf_get_from_window(gw, 0, 0, w, h)
+    # Ausschnitt aus dem ganzen Bildschirm: unter Windows liefern durchsichtige
+    # Fenster direkt abfotografiert nur eine weiße Fläche
+    _, x, y = gw.get_origin()
+    bild = Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(), x, y, w, h)
     if bild is None:
         return False
     bild.savev(pfad, "png", [], [])
@@ -100,8 +103,11 @@ def selbsttest(sp, ordner):
     # ------------------------------------------------ Einstellungen
     def einstellungen():
         app.einstellungen_zeigen()
-        warte(2.5)
+        warte(1.0)
         e = app.einstellungen
+        if e is not None:
+            e.fenster.move(60, 20)
+        warte(1.5)
         ok = e is not None and foto(e.fenster, os.path.join(ordner, "einstellungen.png"))
         if e is not None:
             e._abbrechen()
