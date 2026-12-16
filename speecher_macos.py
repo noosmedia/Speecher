@@ -166,9 +166,24 @@ def freigabe_oeffnen():
                               "?Privacy_Accessibility"])
 
 
+_TASTE_CMD = 0x37
+
+
+def _taste(code, runter, flags):
+    e = _appservices.CGEventCreateKeyboardEvent(None, code, runter)
+    _appservices.CGEventSetFlags(e, flags)
+    _appservices.CGEventPost(_HID_TAP, e)
+    _cf.CFRelease(e)
+    time.sleep(0.02)
+
+
 def einfuegen():
-    """Cmd+V an das Programm im Vordergrund senden."""
-    tasten_druecken(_TASTE_V, FLAG_BEFEHL)
+    """Cmd+V an das Programm im Vordergrund senden (Cmd drücken, V drücken,
+    V loslassen, Cmd loslassen – wie beim Tippen von Hand)."""
+    _taste(_TASTE_CMD, True, FLAG_BEFEHL)
+    _taste(_TASTE_V, True, FLAG_BEFEHL)
+    _taste(_TASTE_V, False, FLAG_BEFEHL)
+    _taste(_TASTE_CMD, False, 0)
 
 
 # ---------------------------------------------------------------- Mikrofon

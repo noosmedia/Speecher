@@ -31,6 +31,7 @@ def warte(sekunden):
 
 
 IST_MAC = sys.platform == "darwin"
+IST_WINDOWS_TEST = sys.platform == "win32"
 
 
 def foto(fenster, pfad):
@@ -227,14 +228,42 @@ def selbsttest(sp, ordner):
     pruefe("Modell-Download über HTTPS", https)
 
     # ------------------------------------------------ Einfügen
-    if sp.EIGENE_TASTE and tasten_senden:
+    if sp.IST_MAC and tasten_senden:
+        def einfuegen_mac():
+            """Wie im echten Gebrauch: Text aus Speecher in ein anderes Programm
+            (TextEdit) einfügen und dort wieder auslesen."""
+            def osa(skript):
+                r = subprocess.run(["osascript", "-e", skript], capture_output=True,
+                                   text=True, timeout=30)
+                return r.stdout.strip(), r.stderr.strip()
+            osa('tell application "TextEdit" to activate')
+            osa('tell application "TextEdit" to make new document')
+            warte(2.0)
+            osa('tell application "TextEdit" to activate')
+            warte(1.0)
+            ablage = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+            ablage.set_text("Speecher Test 123", -1)
+            ablage.store()
+            warte(0.5)
+            in_ablage = subprocess.run(["pbpaste"], capture_output=True, text=True).stdout
+            vorne, _ = osa('tell application "System Events" to get name of first process '
+                           'whose frontmost is true')
+            sp.pf.einfuegen()
+            warte(1.5)
+            text, fehler = osa('tell application "TextEdit" to get text of document 1')
+            subprocess.run(["screencapture", "-x", os.path.join(ordner, "einfuegen-textedit.png")],
+                           capture_output=True, timeout=30)
+            osa('tell application "TextEdit" to close every document saving no')
+            return text.strip() == "Speecher Test 123", \
+                f"TextEdit enthält: {text!r}; Zwischenablage: {in_ablage!r}; vorne: {vorne}; {fehler[:120]}"
+        pruefe("Text mit Cmd+V in TextEdit einfügen", einfuegen_mac)
+
+    if IST_WINDOWS_TEST and tasten_senden:
         def einfuegen():
             fenster = Gtk.Window(title="Speecher Einfügetest")
             feld = Gtk.Entry()
             fenster.add(feld)
             fenster.set_default_size(420, 60)
-            if sp.IST_MAC:
-                sp.pf.nach_vorne()
             fenster.show_all()
             fenster.present()
             warte(1.0)
@@ -249,7 +278,7 @@ def selbsttest(sp, ordner):
             foto(fenster, os.path.join(ordner, "einfuegen.png"))
             fenster.destroy()
             return text == "Speecher Test 123", f"Feld enthält: {text!r}"
-        pruefe("Text mit Cmd+V einfügen" if sp.IST_MAC else "Text mit Strg+V einfügen", einfuegen)
+        pruefe("Text mit Strg+V einfügen", einfuegen)
 
     # ------------------------------------------------ Gesamtbild
     def bildschirm():
