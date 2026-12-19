@@ -1,5 +1,12 @@
 **Speecher – lokales Diktieren für Linux, Windows und macOS.**
 
+Neu in 1.6.1:
+
+- Updates direkt in der App: Oben in den Einstellungen und im Menü erscheint, wenn es eine neue Version gibt
+- Link zu GitHub oben in den Einstellungen
+- Auswahllisten, Farbwahl, Hinweise und das Menü neben der Uhr im eigenen Design, in Hell und Dunkel lesbar
+- Viele kleine Darstellungsfehler behoben
+
 Downloads:
 
 - **Windows:** `Speecher-…-windows-x64-setup.exe` (Installation) oder `…-portable.zip` (ohne Installation)

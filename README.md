@@ -30,6 +30,10 @@ komplett auf deinem eigenen Rechner. Deine Aufnahmen verlassen den Rechner nicht
 - **Symbol in der Taskleiste / Menüleiste** – während der Aufnahme rot, während der Umwandlung orange.
 - **Modelle wählen:** von klein und schnell bis groß und genau, mit Beschreibung und eingebautem Tempotest.
 - **Verlauf:** Alles Diktierte wird zusätzlich in einer Textdatei gesammelt.
+- **Updates:** Speecher fragt beim Start, einmal am Tag und beim Öffnen der Einstellungen bei
+  GitHub nach, ob es eine neue Version gibt. AppImage, `.deb` und Windows-Installation
+  aktualisieren sich auf Knopfdruck, bei der portablen Windows-Version und auf dem Mac wird
+  die neue Version in den Download-Ordner geladen. Daten aus der App werden dabei nicht gesendet.
 - **Kostenlos und quelloffen** (MIT-Lizenz).
 
 ## Bilder

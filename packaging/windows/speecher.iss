@@ -56,6 +56,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: 
 
 [Run]
 Filename: "{app}\Speecher.exe"; Description: "{cm:LaunchProgram,Speecher}"; Flags: nowait postinstall skipifsilent
+; Update aus der App (/SILENT): danach wieder starten
+Filename: "{app}\Speecher.exe"; Parameters: "--einstellungen"; Flags: nowait skipifnotsilent
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM Speecher.exe"; Flags: runhidden; RunOnceId: "SpeecherBeenden"

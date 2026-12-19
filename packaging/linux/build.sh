@@ -31,7 +31,8 @@ mkdir -p "$DIST"
 # ---------- gemeinsame Dateien ----------
 kopiere_app() {   # $1 = Zielordner (…/share/speecher)
     install -d "$1/whisper"
-    install -m 0644 "$QUELLE/speecher.py" "$QUELLE/selbsttest.py" "$QUELLE/speecher.svg" \
+    install -m 0644 "$QUELLE/speecher.py" "$QUELLE/selbsttest.py" "$QUELLE/speecher_update.py" \
+        "$QUELLE/speecher.svg" \
         "$QUELLE/jfk.wav" "$1/"
     install -m 0755 "$WHISPER_BIN/whisper-cli" "$1/whisper/"
     for f in "$WHISPER_BIN"/*.so*; do

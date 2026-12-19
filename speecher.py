@@ -22,6 +22,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import signal
 import ssl
@@ -39,7 +40,10 @@ import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import Gdk, GdkPixbuf, GLib, Gtk  # noqa: E402
+gi.require_version("Pango", "1.0")
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango  # noqa: E402
+
+import speecher_update as upd  # noqa: E402
 
 IST_WINDOWS = sys.platform == "win32"
 IST_MAC = sys.platform == "darwin"
@@ -59,7 +63,7 @@ else:
     except (ValueError, ImportError):
         XApp = None
 
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 HOME = os.path.expanduser("~")
 GEFROREN = getattr(sys, "frozen", False)  # mit PyInstaller gebaut (.exe / .app)
 PROGRAMM = sys.executable if GEFROREN else os.path.abspath(__file__)
@@ -1286,10 +1290,7 @@ class Pille:
         elif self.zustand == "arbeitet":
             zeichne_welle(cr, stil, links, rechts, mitte, HOEHE - 18,
                           vorschau_werte(self.phase, arbeit=True), akzent, dicke, self.phase)
-        elif self.zustand == "fertig":
-            gr = self._schrift_passend(cr, self.meldung, rechts - links - 24, 13)
-            self._text_mit_haken(cr, self.meldung, links, rechts, zfarbe, gr)
-        elif self.zustand == "fehler":
+        elif self.zustand in ("fertig", "fehler"):
             gr = self._schrift_passend(cr, self.meldung, rechts - links, 13)
             self._text_mitte(cr, self.meldung, links, rechts, zfarbe, gr)
         else:
@@ -1351,31 +1352,11 @@ class Pille:
     def _text(self, cr, text, x, farbe, groesse):
         cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
         cr.set_font_size(groesse)
-        ext = cr.text_extents(text)
-        cr.move_to(x, HOEHE / 2 + ext.height / 2 - 1)
+        # an der Höhe eines Großbuchstabens ausrichten, sonst springt die Schriftlinie je nach
+        # Text (mit oder ohne Buchstaben wie g und p)
+        cr.move_to(x, HOEHE / 2 + cr.text_extents("H").height / 2)
         cr.set_source_rgb(*farbe)
         cr.show_text(text)
-
-    def _text_mit_haken(self, cr, text, links, rechts, farbe, groesse):
-        """Gezeichnetes Häkchen im Kreis + Text, zusammen mittig."""
-        cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
-        cr.set_font_size(groesse)
-        ext = cr.text_extents(text)
-        d, luecke = 15, 7
-        start = links + (rechts - links - (d + luecke + ext.x_advance)) / 2
-        cx, cy, r = start + d / 2, HOEHE / 2, d / 2
-        cr.set_source_rgba(*farbe, 0.95)
-        cr.arc(cx, cy, r, 0, 2 * math.pi)
-        cr.fill()
-        cr.set_source_rgba(1, 1, 1, 0.97)
-        cr.set_line_width(1.7)
-        cr.set_line_cap(cairo.LINE_CAP_ROUND)
-        cr.set_line_join(cairo.LINE_JOIN_ROUND)
-        cr.move_to(cx - 3.4, cy + 0.2)
-        cr.line_to(cx - 1.0, cy + 2.6)
-        cr.line_to(cx + 3.6, cy - 2.4)
-        cr.stroke()
-        self._text(cr, text, start + d + luecke, farbe, groesse)
 
     def _text_mitte(self, cr, text, links, rechts, farbe, groesse):
         cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
@@ -1400,19 +1381,25 @@ def ist_dunkel_zwischengespeichert(k):
 # ======================================================================
 CSS_VORLAGE = """
 #speecher-einst {{ background: transparent; }}
-#speecher-einst * {{ color: {fg}; text-shadow: none; -gtk-icon-shadow: none; }}
+#speecher-einst * {{ color: {fg}; text-shadow: none; -gtk-icon-shadow: none;
+  outline: 2px solid {akzent_a70}; outline-offset: -2px; -gtk-outline-radius: 10px; }}
 #speecher-einst scrolledwindow, #speecher-einst viewport,
 #speecher-einst scrolledwindow > * {{ background: transparent; border: none; }}
-#speecher-einst scrollbar {{ background: transparent; border: none; }}
+#speecher-einst overshoot, #speecher-einst undershoot {{ background: none; border: none;
+  box-shadow: none; }}
+#speecher-einst scrollbar, #speecher-einst scrollbar trough {{ background: transparent;
+  border: none; box-shadow: none; }}
 #speecher-einst scrollbar slider {{ background: {fg_a20}; border: none; min-width: 6px;
   border-radius: 6px; }}
+#speecher-einst scrollbar slider:hover, #speecher-einst scrollbar slider:active {{
+  background: {akzent}; }}
 #speecher-einst .titel {{ font-size: 20px; font-weight: 800; }}
 #speecher-einst .untertitel {{ color: {dim}; font-size: 12px; }}
 #speecher-einst .abschnitt {{ font-size: 11px; font-weight: 800; letter-spacing: 1.2px;
   color: {akzent_text}; }}
 #speecher-einst .zeilentitel {{ font-weight: 600; }}
 #speecher-einst .hinweis {{ color: {dim}; font-size: 12px; }}
-#speecher-einst .warnung {{ color: #e8a33d; font-size: 12px; }}
+#speecher-einst .warnung {{ color: {warnung}; font-size: 12px; }}
 #speecher-einst .karte {{ background: {karte}; border: 1px solid {karte_rand};
   border-radius: 16px; padding: 16px; }}
 #speecher-einst .modell {{ background: {modell}; border: 1px solid {karte_rand};
@@ -1428,22 +1415,45 @@ CSS_VORLAGE = """
 #speecher-einst button:hover {{ background: {fg_a14}; }}
 #speecher-einst button:active, #speecher-einst button:checked {{ background: {akzent_a35};
   border-color: {akzent}; }}
+#speecher-einst button:disabled {{ opacity: 0.5; }}
+#speecher-einst button.gewaehlt {{ background: {akzent_a35}; border-color: {akzent}; }}
 #speecher-einst button.primaer {{ background: {akzent}; border-color: {akzent}; }}
 #speecher-einst button.primaer label {{ color: {auf_akzent}; font-weight: 700; }}
 #speecher-einst button.primaer:hover {{ background: {akzent_hell}; }}
 #speecher-einst button.flach {{ background: transparent; border-color: transparent;
   padding: 4px 8px; }}
 #speecher-einst button.flach:hover {{ background: {fg_a10}; }}
+#speecher-einst button.verweis label {{ color: {akzent_text}; font-size: 12px;
+  font-weight: 600; }}
 #speecher-einst button.farbe {{ border-radius: 50%; padding: 0; min-width: 26px;
-  min-height: 26px; border: 2px solid transparent; }}
+  min-height: 26px; border: 2px solid transparent; -gtk-outline-radius: 50%;
+  outline-offset: 0; }}
 #speecher-einst button.farbe:checked {{ border: 2px solid {fg}; }}
 #speecher-einst button.welle {{ padding: 8px; border-radius: 12px; }}
 #speecher-einst switch {{ background: {fg_a14}; border: none; border-radius: 14px;
   min-height: 22px; }}
+#speecher-einst switch image {{ -gtk-icon-source: none; color: transparent; }}
 #speecher-einst switch:checked {{ background: {akzent}; }}
 #speecher-einst switch slider {{ background: #ffffff; border: none; border-radius: 50%;
   min-width: 20px; min-height: 20px; margin: 2px; box-shadow: 0 1px 2px rgba(0,0,0,0.3); }}
-#speecher-einst combobox button {{ padding: 4px 10px; }}
+#speecher-einst button.auswahl {{ padding: 6px 10px 6px 12px; }}
+#speecher-einst .ebene {{ background: {ebene}; border: 1px solid {ebene_rand};
+  border-radius: 14px; margin: 12px; box-shadow: 0 4px 12px rgba(0,0,0,{schatten}); }}
+#speecher-einst .ebene.liste {{ padding: 6px; }}
+#speecher-einst .ebene.farbwahl {{ padding: 14px; }}
+#speecher-einst .ebene.tipp {{ border-radius: 9px; padding: 5px 10px; font-size: 12px; }}
+#speecher-einst button.listenzeile {{ background: transparent; border-color: transparent;
+  border-radius: 9px; padding: 7px 10px; outline-style: none; }}
+#speecher-einst button.listenzeile:hover, #speecher-einst button.listenzeile:focus {{
+  background: {fg_a10}; }}
+#speecher-einst button.listenzeile.gewaehlt {{ background: {akzent_a22}; }}
+#speecher-einst button.listenzeile.gewaehlt:hover,
+#speecher-einst button.listenzeile.gewaehlt:focus {{ background: {akzent_a35}; }}
+#speecher-einst entry {{ background: {fg_a08}; border: 1px solid {fg_a12}; box-shadow: none;
+  border-radius: 10px; padding: 5px 10px; min-height: 0; caret-color: {fg}; }}
+#speecher-einst entry:focus {{ border-color: {akzent}; }}
+#speecher-einst entry.fehler {{ border-color: {warnung}; }}
+#speecher-einst entry selection {{ background: {akzent}; color: {auf_akzent}; }}
 #speecher-einst scale trough {{ background: {fg_a14}; border: none; border-radius: 4px;
   min-height: 6px; }}
 #speecher-einst scale highlight {{ background: {akzent}; border: none; border-radius: 4px; }}
@@ -1458,8 +1468,107 @@ CSS_VORLAGE = """
 """
 
 
+# Menü neben der Uhr (eigenes Fenster, deshalb eigene Regeln)
+MENUE_CSS = """
+#speecher-menue-fenster, #speecher-menue-fenster > decoration {{ background: transparent;
+  border: none; box-shadow: none; }}
+#speecher-menue {{ background: {ebene}; border: 1px solid {ebene_rand}; border-radius: {radius};
+  padding: 6px; }}
+#speecher-menue menuitem {{ background: transparent; border: none; border-radius: 9px;
+  padding: 7px 14px; min-height: 0; box-shadow: none; text-shadow: none; }}
+#speecher-menue menuitem, #speecher-menue menuitem label {{ color: {fg}; text-shadow: none; }}
+#speecher-menue menuitem:hover {{ background: {akzent_a35}; }}
+#speecher-menue separator {{ background: {fg_a12}; min-height: 1px; margin: 5px 8px;
+  padding: 0; border: none; }}
+"""
+
+
+def design_farben(k):
+    dunkel = ist_dunkel(k)
+    akzent = hex_rgb(k["farbe"])
+    fg = (0.91, 0.92, 0.95) if dunkel else (0.11, 0.13, 0.16)
+    dim = (0.64, 0.67, 0.74) if dunkel else (0.36, 0.39, 0.45)
+    return dunkel, akzent, fg, dim
+
+
+def ebenen_farben(k):
+    """Farben für alles, was über dem Fenster liegt: Listen, Farbwahl, Hinweise, Menü."""
+    dunkel, akzent, fg, _dim = design_farben(k)
+    ebene = mische(akzent, (0.13, 0.14, 0.17), 0.92) if dunkel else \
+        mische(akzent, (1, 1, 1), 0.97)
+    return dict(fg=rgb_hex(*fg), ebene=rgb_hex(*ebene), ebene_rand=rgba_css(fg, 0.18),
+                fg_a12=rgba_css(fg, 0.12), akzent_a35=rgba_css(akzent, 0.35))
+
+
+def kontrast(a, b):
+    """Kontrast zweier Farben nach WCAG (1 = gleich, 21 = Schwarz auf Weiß)."""
+    def licht(rgb):
+        r, g, b_ = (v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in rgb)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b_
+    hell, dunkel = sorted((licht(a), licht(b)), reverse=True)
+    return (hell + 0.05) / (dunkel + 0.05)
+
+
 def rgba_css(rgb, a):
     return "rgba({},{},{},{:.3f})".format(*(round(v * 255) for v in rgb), a)
+
+
+class Auswahl(Gtk.Button):
+    """Auswahlfeld im eigenen Design. Die Liste liegt als Ebene im Einstellungsfenster."""
+
+    def __init__(self, fenster, eintraege, aktiv, geaendert, max_zeichen=34):
+        super().__init__()
+        self.eintraege = list(eintraege)
+        self.aktiv = aktiv if any(i == aktiv for i, _t in self.eintraege) \
+            else self.eintraege[0][0]
+        self.fenster, self.geaendert = fenster, geaendert
+        self.get_style_context().add_class("auswahl")
+        zeile = Gtk.Box(spacing=10)
+        self.text = Gtk.Label(xalign=0)
+        self.text.set_ellipsize(Pango.EllipsizeMode.END)
+        zeichen = min(max_zeichen, max(len(t) for _i, t in self.eintraege))
+        self.text.set_width_chars(zeichen)
+        self.text.set_max_width_chars(zeichen)
+        pfeil = Gtk.DrawingArea()
+        pfeil.set_size_request(12, 12)
+        pfeil.set_valign(Gtk.Align.CENTER)
+        pfeil.connect("draw", self._pfeil)
+        zeile.pack_start(self.text, True, True, 0)
+        zeile.pack_end(pfeil, False, False, 0)
+        self.add(zeile)
+        self.text.set_text(self._beschriftung())
+        self.connect("clicked", lambda *_: fenster.liste_zeigen(self))
+        self.connect("key-press-event", self._taste)
+        # abgeschnittener Name: voller Text als Hinweis
+        fenster.tipp(self, lambda: self._beschriftung()
+                     if self.text.get_layout().is_ellipsized() else "")
+
+    def _beschriftung(self):
+        return next(t for i, t in self.eintraege if i == self.aktiv)
+
+    def _taste(self, _w, e):
+        if e.keyval in (Gdk.KEY_Down, Gdk.KEY_Up):
+            self.fenster.liste_zeigen(self)
+            return True
+        return False
+
+    def _pfeil(self, flaeche, cr):
+        fg = self.fenster._farben()[2]
+        b, h = flaeche.get_allocated_width(), flaeche.get_allocated_height()
+        cr.set_source_rgba(*fg, 0.75)
+        cr.set_line_width(1.7)
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        cr.move_to(b / 2 - 4, h / 2 - 2)
+        cr.line_to(b / 2, h / 2 + 2)
+        cr.line_to(b / 2 + 4, h / 2 - 2)
+        cr.stroke()
+        return False
+
+    def waehlen(self, wert):
+        self.aktiv = wert
+        self.text.set_text(self._beschriftung())
+        self.geaendert(wert)
 
 
 class Einstellungen:
@@ -1483,7 +1592,11 @@ class Einstellungen:
         visual = w.get_screen().get_rgba_visual()
         if visual:
             w.set_visual(visual)
-        w.set_default_size(660, 780)
+        # auf kleinen Bildschirmen nicht höher als der freie Platz
+        anzeige = Gdk.Display.get_default()
+        schirm = anzeige.get_primary_monitor() or anzeige.get_monitor(0)
+        platz = schirm.get_workarea().height if schirm else 0
+        w.set_default_size(660, min(780, platz - 20) if platz > 300 else 780)
         w.set_position(Gtk.WindowPosition.CENTER)
         if os.path.isfile(APP_SYMBOL):
             w.set_icon_from_file(APP_SYMBOL)
@@ -1497,13 +1610,21 @@ class Einstellungen:
         aussen.set_margin_end(2)
         aussen.set_margin_top(2)
         aussen.set_margin_bottom(2)
-        w.add(aussen)
+        # Ebene über dem Fensterinhalt: Auswahllisten, Farbwahl und Hinweise
+        self.ueber = Gtk.Overlay()
+        self.ueber.add(aussen)
+        w.add(self.ueber)
+        self.ebene = None
+        self.tipp_feld = None
+        self.tipp_id = None
+        w.connect("size-allocate", self._groesse_geaendert)
 
         aussen.pack_start(self._kopf(), False, False, 0)
 
         rollen = Gtk.ScrolledWindow()
         rollen.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.rollen = rollen
+        rollen.get_vadjustment().connect("value-changed", lambda *_: self.tipp_weg())
         inhalt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
         for seite in ("start", "end"):
             getattr(inhalt, f"set_margin_{seite}")(24)
@@ -1528,6 +1649,7 @@ class Einstellungen:
         self.anim_id = GLib.timeout_add(33, self._animieren)
         w.show_all()
         self.fortschritt_alle_verstecken()
+        self.update_anzeigen()
 
     # ---------------- Grundgerüst ----------------
     def zeigen(self):
@@ -1537,18 +1659,203 @@ class Einstellungen:
         return ist_dunkel(self.entwurf)
 
     def _farben(self):
-        dunkel = self._dunkel()
-        akzent = hex_rgb(self.entwurf["farbe"])
-        fg = (0.91, 0.92, 0.95) if dunkel else (0.11, 0.13, 0.16)
-        dim = (0.64, 0.67, 0.74) if dunkel else (0.36, 0.39, 0.45)
-        return dunkel, akzent, fg, dim
+        return design_farben(self.entwurf)
+
+    # ---------------- Ebene über dem Fenster ----------------
+    def _platzieren(self, kasten, anker, rechts=False, mittig=False):
+        """Setzt den Kasten unter den Anker, bei Platzmangel darüber, immer ganz im Fenster."""
+        rand = 12  # Außenabstand der Klasse „ebene“ (Platz für den Schatten)
+        b = kasten.get_preferred_width()[1]
+        h = kasten.get_preferred_height_for_width(b)[1]
+        fb, fh = self.ueber.get_allocated_width(), self.ueber.get_allocated_height()
+        ax, ay = anker.translate_coordinates(self.ueber, 0, 0)
+        ab, ah = anker.get_allocated_width(), anker.get_allocated_height()
+        if mittig:
+            x = ax + (ab - b) / 2
+        elif rechts:
+            x = ax + ab - b + rand
+        else:
+            x = ax - rand
+        y = ay + ah + 5 - rand
+        if y + h > fh:
+            y = ay - 5 + rand - h
+        kasten.set_halign(Gtk.Align.START)
+        kasten.set_valign(Gtk.Align.START)
+        kasten.set_margin_start(int(max(0, min(fb - b, x))))
+        kasten.set_margin_top(int(max(0, min(fh - h, y))))
+
+    def ebene_zeigen(self, inhalt, klasse, anker, rechts=False):
+        self.ebene_schliessen()
+        self.tipp_weg()
+        if self.warte_auf_taste:
+            self._kuerzel_ende()
+        faenger = Gtk.EventBox()  # Klick oder Mausrad daneben schließt die Ebene
+        faenger.set_visible_window(False)
+        faenger.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK)
+        for signal_name in ("button-press-event", "scroll-event"):
+            faenger.connect(signal_name, lambda *_: (self.ebene_schliessen(), True)[1])
+        kasten = Gtk.EventBox()
+        kasten.set_visible_window(False)
+        kasten.connect("button-press-event", lambda *_: True)
+        kasten.connect("scroll-event", lambda *_: True)
+        rahmen = Gtk.Box()
+        rahmen.get_style_context().add_class("ebene")
+        rahmen.get_style_context().add_class(klasse)
+        rahmen.pack_start(inhalt, True, True, 0)
+        kasten.add(rahmen)
+        self.ueber.add_overlay(faenger)
+        self.ueber.add_overlay(kasten)
+        faenger.show_all()
+        kasten.show_all()
+        self._platzieren(kasten, anker, rechts)
+        self.ebene = dict(faenger=faenger, kasten=kasten, anker=anker, zeilen=[],
+                          groesse=self.fenster.get_size())
+
+    def ebene_schliessen(self):
+        if not self.ebene:
+            return
+        alt, self.ebene = self.ebene, None
+        alt["anker"].grab_focus()
+        alt["faenger"].destroy()
+        alt["kasten"].destroy()
+
+    def _groesse_geaendert(self, *_):
+        if self.ebene and self.ebene["groesse"] != self.fenster.get_size():
+            GLib.idle_add(lambda: (self.ebene_schliessen(), False)[1])
+
+    def _ebene_taste(self, e):
+        """Tastatur, solange eine Ebene offen ist. True = erledigt."""
+        zeilen = self.ebene["zeilen"]
+        if e.keyval == Gdk.KEY_Escape:
+            self.ebene_schliessen()
+            return True
+        if e.keyval in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab):
+            if zeilen:
+                self.ebene_schliessen()
+            else:
+                richtung = Gtk.DirectionType.TAB_BACKWARD \
+                    if e.keyval == Gdk.KEY_ISO_Left_Tab else Gtk.DirectionType.TAB_FORWARD
+                if not self.ebene["kasten"].child_focus(richtung):
+                    self.ebene["kasten"].child_focus(richtung)
+            return True
+        if zeilen and e.keyval in (Gdk.KEY_Up, Gdk.KEY_Down, Gdk.KEY_Home, Gdk.KEY_End):
+            jetzt = next((i for i, z in enumerate(zeilen) if z.has_focus()), 0)
+            ziel = {Gdk.KEY_Up: jetzt - 1, Gdk.KEY_Down: jetzt + 1, Gdk.KEY_Home: 0,
+                    Gdk.KEY_End: len(zeilen) - 1}[e.keyval]
+            zeilen[max(0, min(len(zeilen) - 1, ziel))].grab_focus()
+            return True
+        return False
+
+    def liste_zeigen(self, feld):
+        liste = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        zeilen = []
+        for wert, text in feld.eintraege:
+            b = Gtk.Button()
+            b.get_style_context().add_class("listenzeile")
+            zeile = Gtk.Box(spacing=12)
+            lbl = Gtk.Label(label=text, xalign=0)
+            lbl.set_line_wrap(True)
+            lbl.set_max_width_chars(60)
+            zeile.pack_start(lbl, True, True, 0)
+            haken = Gtk.DrawingArea()
+            haken.set_size_request(12, 12)
+            haken.set_valign(Gtk.Align.CENTER)
+            if wert == feld.aktiv:
+                b.get_style_context().add_class("gewaehlt")
+                haken.connect("draw", self._haken_zeichnen)
+            zeile.pack_end(haken, False, False, 0)
+            b.add(zeile)
+            b.connect("clicked", lambda _b, w=wert: (self.ebene_schliessen(), feld.waehlen(w)))
+            liste.pack_start(b, False, False, 0)
+            zeilen.append(b)
+        rollen = Gtk.ScrolledWindow()
+        rollen.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        rollen.set_overlay_scrolling(False)
+        rollen.set_propagate_natural_width(True)
+        rollen.set_propagate_natural_height(True)
+        rollen.set_max_content_height(280)
+        # mindestens so breit wie das Feld (12 = Innenabstand und Rahmen der Liste)
+        rollen.set_min_content_width(feld.get_allocated_width() - 14)
+        rollen.add(liste)
+        liste.set_focus_vadjustment(rollen.get_vadjustment())
+        self.ebene_zeigen(rollen, "liste", feld, rechts=True)
+        self.ebene["zeilen"] = zeilen
+        aktiv = next((i for i, (w, _t) in enumerate(feld.eintraege) if w == feld.aktiv), 0)
+        zeilen[aktiv].grab_focus()
+
+    def _haken_zeichnen(self, flaeche, cr):
+        _d, akzent, fg, _dim = self._farben()
+        b, h = flaeche.get_allocated_width(), flaeche.get_allocated_height()
+        cr.set_source_rgba(*fg, 0.95)
+        cr.set_line_width(1.8)
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        cr.move_to(b / 2 - 4.5, h / 2 + 0.2)
+        cr.line_to(b / 2 - 1.3, h / 2 + 3.4)
+        cr.line_to(b / 2 + 4.5, h / 2 - 3.4)
+        cr.stroke()
+        return False
+
+    # ---------------- Hinweise beim Darüberfahren ----------------
+    def tipp(self, widget, text):
+        """Eigener Hinweis statt des System-Tooltips. text: Zeichenkette oder Funktion."""
+        widget.get_accessible().set_description(text if isinstance(text, str) else "")
+
+        def rein(*_):
+            self.tipp_weg()
+            self.tipp_id = GLib.timeout_add(500, zeigen)
+            return False
+
+        def zeigen():
+            self.tipp_id = None
+            inhalt = text() if callable(text) else text
+            if not inhalt or self.ebene:
+                return False
+            lbl = Gtk.Label(label=inhalt)
+            lbl.set_line_wrap(True)
+            lbl.set_max_width_chars(50)
+            for klasse in ("ebene", "tipp"):
+                lbl.get_style_context().add_class(klasse)
+            self.ueber.add_overlay(lbl)
+            self.ueber.set_overlay_pass_through(lbl, True)
+            lbl.show()
+            self._platzieren(lbl, widget, mittig=True)
+            self.tipp_feld = lbl
+            return False
+
+        def raus(*_):
+            self.tipp_weg()
+            return False
+
+        widget.connect("enter-notify-event", rein)
+        for name in ("leave-notify-event", "button-press-event", "key-press-event", "unmap"):
+            widget.connect(name, raus)
+
+    def tipp_weg(self):
+        if self.tipp_id:
+            GLib.source_remove(self.tipp_id)
+            self.tipp_id = None
+        if self.tipp_feld:
+            self.tipp_feld.destroy()
+            self.tipp_feld = None
 
     def _css_anwenden(self):
         dunkel, akzent, fg, dim = self._farben()
+        ueber = ebenen_farben(self.entwurf)
         auf_akzent = "#111318" if helligkeit(akzent) > 0.6 else "#ffffff"
         akzent_text = mische(akzent, fg, 0.15) if dunkel else mische(akzent, (0, 0, 0), 0.25)
+        # sehr dunkle oder sehr helle Farben so weit anpassen, dass Überschriften lesbar bleiben
+        grund = (0.16, 0.17, 0.20) if dunkel else (0.98, 0.98, 0.99)
+        for _ in range(12):
+            if kontrast(akzent_text, grund) >= 4.0:
+                break
+            akzent_text = mische(akzent_text, fg, 0.15)
         css = CSS_VORLAGE.format(
-            fg=rgb_hex(*fg), dim=rgb_hex(*dim), akzent=rgb_hex(*akzent),
+            fg=ueber["fg"], dim=rgb_hex(*dim), ebene=ueber["ebene"],
+            ebene_rand=ueber["ebene_rand"], schatten="0.45" if dunkel else "0.20",
+            warnung="#e8a33d" if dunkel else "#8f5200",
+            akzent_a22=rgba_css(akzent, 0.22), akzent_a70=rgba_css(akzent, 0.70),
+            akzent=rgb_hex(*akzent),
             akzent_hell=rgb_hex(*mische(akzent, (1, 1, 1), 0.15)),
             akzent_text=rgb_hex(*akzent_text), akzent_a35=rgba_css(akzent, 0.35),
             auf_akzent=auf_akzent,
@@ -1560,6 +1867,10 @@ class Einstellungen:
             gruen_a=rgba_css((0.30, 0.75, 0.45), 0.30),
         )
         self.css.load_from_data(css.encode())
+        # eigene Farbe aktiv: dann ist „Eigene …“ markiert statt eines Farbkreises
+        ctx = self.eigene_knopf.get_style_context()
+        eigen = self.entwurf["farbe"].lower() not in self.farb_knoepfe
+        (ctx.add_class if eigen else ctx.remove_class)("gewaehlt")
         self.fenster.queue_draw()
 
     def _hintergrund(self, w, cr):
@@ -1615,19 +1926,67 @@ class Einstellungen:
         u.get_style_context().add_class("untertitel")
         texte.pack_start(t, False, False, 0)
         texte.pack_start(u, False, False, 0)
+        self.untertitel = u
+        u.set_ellipsize(Pango.EllipsizeMode.END)
         zeile.pack_start(texte, True, True, 0)
         zu = Gtk.Button()
         kreuz = Gtk.DrawingArea()
         kreuz.set_size_request(16, 16)
         kreuz.connect("draw", self._kreuz_zeichnen)
         zu.add(kreuz)
-        zu.set_tooltip_text("Schließen ohne Speichern")
+        self.tipp(zu, "Schließen ohne Speichern")
         zu.get_style_context().add_class("flach")
         zu.set_valign(Gtk.Align.CENTER)
         zu.connect("clicked", lambda *_: self._abbrechen())
         zeile.pack_end(zu, False, False, 0)
+        github = Gtk.Button(label="GitHub")
+        github.get_style_context().add_class("flach")
+        github.get_style_context().add_class("verweis")
+        github.set_valign(Gtk.Align.CENTER)
+        github.connect("clicked", lambda *_: oeffnen(upd.REPO))
+        self.tipp(github, upd.REPO.replace("https://", ""))
+        zeile.pack_end(github, False, False, 0)
+        self.update_knopf = Gtk.Button(label="Update")
+        self.update_knopf.get_style_context().add_class("primaer")
+        self.update_knopf.set_valign(Gtk.Align.CENTER)
+        self.update_knopf.get_child().show()
+        self.update_knopf.set_no_show_all(True)
+        self.update_knopf.connect("clicked", lambda *_: self.app.update.knopf())
+        self.tipp(self.update_knopf, self._update_tipp)
+        zeile.pack_end(self.update_knopf, False, False, 0)
         kasten.add(zeile)
         return kasten
+
+    def update_anzeigen(self):
+        """Stand der Update-Suche oben im Fenster zeigen."""
+        u = self.app.update
+        zusatz = {"aktuell": " · aktuell", "offline": " · Update-Suche nicht möglich"}
+        self.untertitel.set_text(f"Einstellungen · Version {VERSION}" + zusatz.get(u.stand, ""))
+        text = {
+            "neu": f"Update auf {u.info['version']}" if u.info else "",
+            "laedt": f"Wird geladen … {round(u.anteil * 100)} %",
+            "installiert": "Wird installiert …",
+            "fertig": "Neu starten",
+            "bereit": "Installieren",
+            "geladen": "Download öffnen",
+        }.get(u.stand, "")
+        self.update_knopf.set_visible(bool(text))
+        if text:
+            self.update_knopf.set_label(text)
+        self.update_knopf.set_sensitive(u.stand not in ("laedt", "installiert"))
+        if u.fehler:
+            self.fuss_hinweis.set_text(u.fehler)
+            u.fehler = ""
+
+    def _update_tipp(self):
+        u = self.app.update
+        return {
+            "neu": "Neue Version herunterladen und einspielen" if u.info and u.info["datei"]
+                   else "Download-Seite öffnen",
+            "fertig": "Das Update ist eingespielt. Speecher startet neu.",
+            "bereit": "Speecher wird beendet, aktualisiert und wieder gestartet.",
+            "geladen": "Die neue Version liegt im Download-Ordner.",
+        }.get(u.stand, "")
 
     def _kreuz_zeichnen(self, flaeche, cr):
         """Schließen-Kreuz als Linien gezeichnet (kein Schriftzeichen)."""
@@ -1645,6 +2004,7 @@ class Einstellungen:
         return False
 
     def _rad_weiterreichen(self, _w, e):
+        self.tipp_weg()
         adj = self.rollen.get_vadjustment()
         schritt = 60
         if e.direction == Gdk.ScrollDirection.UP:
@@ -1682,6 +2042,8 @@ class Einstellungen:
         zeile.pack_end(abbrechen, False, False, 0)
         self.fuss_hinweis = Gtk.Label(xalign=1)
         self.fuss_hinweis.get_style_context().add_class("warnung")
+        self.fuss_hinweis.set_line_wrap(True)
+        self.fuss_hinweis.set_max_width_chars(34)
         zeile.pack_end(self.fuss_hinweis, True, True, 0)
         return zeile
 
@@ -1696,6 +2058,7 @@ class Einstellungen:
     def _zeile(self, titel, beschreibung, widget):
         zeile = Gtk.Box(spacing=14)
         texte = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        texte.set_valign(Gtk.Align.CENTER)
         t = Gtk.Label(label=titel, xalign=0)
         t.get_style_context().add_class("zeilentitel")
         texte.pack_start(t, False, False, 0)
@@ -1742,6 +2105,10 @@ class Einstellungen:
         self.kuerzel_hinweis = Gtk.Label(xalign=0)
         self.kuerzel_hinweis.set_line_wrap(True)
         self.kuerzel_hinweis.get_style_context().add_class("hinweis")
+        # ohne Text keine leere Zeile
+        self.kuerzel_hinweis.set_no_show_all(True)
+        self.kuerzel_hinweis.connect("notify::label",
+                                     lambda l, _p: l.set_visible(bool(l.get_text())))
         k.pack_start(self.kuerzel_hinweis, False, False, 0)
         return k
 
@@ -1767,6 +2134,7 @@ class Einstellungen:
         for hx in FARBVORLAGEN:
             b = Gtk.ToggleButton()
             b.get_style_context().add_class("farbe")
+            b.set_valign(Gtk.Align.CENTER)  # sonst zieht „Eigene …“ die Kreise oval
             prov = Gtk.CssProvider()
             prov.load_from_data(f"button {{ background: {hx}; }} button:hover "
                                 f"{{ background: {hx}; }} button:checked "
@@ -1779,6 +2147,7 @@ class Einstellungen:
         eigene = Gtk.Button(label="Eigene …")
         eigene.connect("clicked", self._eigene_farbe)
         farben.pack_start(eigene, False, False, 4)
+        self.eigene_knopf = eigene
         k.pack_start(self._zeile("Wellenfarbe", None, None), False, False, 0)
         k.pack_start(farben, False, False, 0)
 
@@ -1953,33 +2322,140 @@ class Einstellungen:
         self._vorschau_live()
 
     def _eigene_farbe(self, knopf):
-        pop = Gtk.Popover(relative_to=knopf)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        for seite in ("start", "end", "top", "bottom"):
-            getattr(box, f"set_margin_{seite}")(10)
-        waehler = Gtk.ColorChooserWidget()
-        waehler.set_use_alpha(False)
-        farbe = Gdk.RGBA()
-        farbe.parse(self.entwurf["farbe"])
-        waehler.set_rgba(farbe)
-        box.pack_start(waehler, False, False, 0)
-        ok = Gtk.Button(label="Übernehmen")
-        ok.get_style_context().add_class("primaer")
+        """Farbwahl im eigenen Design: Feld für Sättigung/Helligkeit, Farbton, Farbwert."""
+        breite, hoehe = 260, 150
+        hsv = list(colorsys.rgb_to_hsv(*hex_rgb(self.entwurf["farbe"])))
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        feld, ton, probe = Gtk.DrawingArea(), Gtk.DrawingArea(), Gtk.DrawingArea()
+        feld.set_size_request(breite, hoehe)
+        ton.set_size_request(breite, 18)
+        probe.set_size_request(30, 30)
+        probe.set_valign(Gtk.Align.CENTER)
+        eingabe = Gtk.Entry()
+        eingabe.set_width_chars(8)
+        eingabe.set_max_length(7)
+        eingabe.set_valign(Gtk.Align.CENTER)
+        intern = [False]
+
+        def griff(cr, x, y, r):
+            cr.arc(x, y, r, 0, 2 * math.pi)
+            cr.set_source_rgba(0, 0, 0, 0.45)
+            cr.set_line_width(4)
+            cr.stroke_preserve()
+            cr.set_source_rgb(1, 1, 1)
+            cr.set_line_width(2.2)
+            cr.stroke()
+
+        def feld_zeichnen(w, cr):
+            b, h = w.get_allocated_width(), w.get_allocated_height()
+            abgerundet(cr, 0, 0, b, h, 10)
+            cr.clip()
+            cr.set_source_rgb(*colorsys.hsv_to_rgb(hsv[0], 1, 1))
+            cr.paint()
+            for verlauf, farbe, start in ((cairo.LinearGradient(0, 0, b, 0), (1, 1, 1), 1),
+                                          (cairo.LinearGradient(0, 0, 0, h), (0, 0, 0), 0)):
+                verlauf.add_color_stop_rgba(0, *farbe, start)
+                verlauf.add_color_stop_rgba(1, *farbe, 1 - start)
+                cr.set_source(verlauf)
+                cr.paint()
+            griff(cr, max(8, min(b - 8, hsv[1] * b)), max(8, min(h - 8, (1 - hsv[2]) * h)), 6)
+            return False
+
+        def ton_zeichnen(w, cr):
+            b, h = w.get_allocated_width(), w.get_allocated_height()
+            abgerundet(cr, 0, 2, b, h - 4, (h - 4) / 2)
+            verlauf = cairo.LinearGradient(0, 0, b, 0)
+            for i in range(7):
+                verlauf.add_color_stop_rgb(i / 6, *colorsys.hsv_to_rgb(i / 6, 1, 1))
+            cr.set_source(verlauf)
+            cr.fill()
+            griff(cr, max(9, min(b - 9, hsv[0] * b)), h / 2, 6)
+            return False
+
+        def probe_zeichnen(w, cr):
+            b, h = w.get_allocated_width(), w.get_allocated_height()
+            cr.arc(b / 2, h / 2, min(b, h) / 2 - 1, 0, 2 * math.pi)
+            cr.set_source_rgb(*colorsys.hsv_to_rgb(*hsv))
+            cr.fill_preserve()
+            cr.set_source_rgba(*self._farben()[2], 0.3)
+            cr.set_line_width(1)
+            cr.stroke()
+            return False
+
+        def zeigen(text=True):
+            for w in (feld, ton, probe):
+                w.queue_draw()
+            if text:
+                intern[0] = True
+                eingabe.set_text(rgb_hex(*colorsys.hsv_to_rgb(*hsv)))
+                intern[0] = False
+                eingabe.get_style_context().remove_class("fehler")
+
+        def anteil(wert, laenge):
+            return max(0.0, min(1.0, wert / max(1, laenge)))
+
+        def feld_maus(w, ev):
+            if ev.type == Gdk.EventType.BUTTON_PRESS and ev.button != 1:
+                return True
+            hsv[1] = anteil(ev.x, w.get_allocated_width())
+            hsv[2] = 1 - anteil(ev.y, w.get_allocated_height())
+            zeigen()
+            return True
+
+        def ton_maus(w, ev):
+            if ev.type == Gdk.EventType.BUTTON_PRESS and ev.button != 1:
+                return True
+            hsv[0] = anteil(ev.x, w.get_allocated_width())
+            zeigen()
+            return True
+
+        def getippt(*_):
+            if intern[0]:
+                return
+            text = eingabe.get_text().strip().lstrip("#")
+            ctx = eingabe.get_style_context()
+            if re.fullmatch(r"[0-9a-fA-F]{6}", text):
+                ctx.remove_class("fehler")
+                hsv[:] = colorsys.rgb_to_hsv(*hex_rgb("#" + text))
+                zeigen(text=False)
+            else:
+                ctx.add_class("fehler")
 
         def uebernehmen(*_):
-            c = waehler.get_rgba()
-            self.entwurf["farbe"] = rgb_hex(c.red, c.green, c.blue)
-            for k in self.farb_knoepfe.values():
-                if k.get_active():
-                    k.set_active(False)
-            pop.popdown()
+            if eingabe.get_style_context().has_class("fehler"):
+                return
+            farbe = rgb_hex(*colorsys.hsv_to_rgb(*hsv)).lower()
+            self.entwurf["farbe"] = farbe
+            for hx, k in self.farb_knoepfe.items():
+                if k.get_active() != (hx == farbe):
+                    k.set_active(hx == farbe)
+            self.ebene_schliessen()
             self._vorschau_live()
 
+        for w, zeichnen, maus in ((feld, feld_zeichnen, feld_maus),
+                                  (ton, ton_zeichnen, ton_maus)):
+            w.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON1_MOTION_MASK)
+            w.connect("draw", zeichnen)
+            w.connect("button-press-event", maus)
+            w.connect("motion-notify-event", maus)
+        probe.connect("draw", probe_zeichnen)
+        eingabe.connect("changed", getippt)
+        eingabe.connect("activate", uebernehmen)
+        # Rechtsklick würde das Menü im Systemdesign öffnen (Strg+C/V gehen weiter)
+        eingabe.connect("button-press-event", lambda _w, ev: ev.button == 3)
+        ok = Gtk.Button(label="Übernehmen")
+        ok.get_style_context().add_class("primaer")
         ok.connect("clicked", uebernehmen)
-        box.pack_start(ok, False, False, 0)
-        pop.add(box)
-        pop.show_all()
-        pop.popup()
+        unten = Gtk.Box(spacing=10)
+        unten.pack_start(probe, False, False, 0)
+        unten.pack_start(eingabe, True, True, 0)
+        unten.pack_end(ok, False, False, 0)
+        box.pack_start(feld, False, False, 0)
+        box.pack_start(ton, False, False, 0)
+        box.pack_start(unten, False, False, 0)
+        zeigen()
+        self.ebene_zeigen(box, "farbwahl", knopf)
+        ok.grab_focus()
 
     def _form_gewaehlt(self, b, wert):
         if not b.get_active():
@@ -2081,22 +2557,12 @@ class Einstellungen:
     # ---------------- Karte: Aufnahme ----------------
     def _karte_aufnahme(self):
         k = self._karte("Aufnahme")
-        self.mikro = Gtk.ComboBoxText()
-        self.mikro.append("", "Systemstandard")
-        for name, beschr in mikrofone():
-            self.mikro.append(name, beschr)
-        if not self.mikro.set_active_id(self.entwurf.get("mikrofon") or ""):
-            self.mikro.set_active_id("")
-        self.mikro.connect("changed", lambda c: self.entwurf.__setitem__(
-            "mikrofon", c.get_active_id() or ""))
+        self.mikro = Auswahl(self, [("", "Systemstandard")] + list(mikrofone()),
+                             self.entwurf.get("mikrofon") or "",
+                             lambda wert: self.entwurf.__setitem__("mikrofon", wert))
         k.pack_start(self._zeile("Mikrofon", None, self.mikro), False, False, 0)
-
-        self.sprache = Gtk.ComboBoxText()
-        for code, name in SPRACHEN:
-            self.sprache.append(code, name)
-        self.sprache.set_active_id(self.entwurf["sprache"])
-        self.sprache.connect("changed", lambda c: self.entwurf.__setitem__(
-            "sprache", c.get_active_id()))
+        self.sprache = Auswahl(self, SPRACHEN, self.entwurf["sprache"],
+                               lambda wert: self.entwurf.__setitem__("sprache", wert))
         k.pack_start(self._zeile("Sprache", "Feste Sprache erkennt meist zuverlässiger als "
                                             "„Automatisch“.", self.sprache), False, False, 0)
         return k
@@ -2144,6 +2610,9 @@ class Einstellungen:
             box.pack_start(lbl, False, False, 0)
         mess = Gtk.Label(xalign=0)
         mess.get_style_context().add_class("hinweis")
+        mess.set_line_wrap(True)  # lange Fehlermeldungen dürfen das Fenster nicht verbreitern
+        mess.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        mess.set_max_width_chars(70)
         box.pack_start(mess, False, False, 0)
 
         knoepfe = Gtk.Box(spacing=8)
@@ -2314,6 +2783,9 @@ class Einstellungen:
         self.kuerzel_hinweis.set_text("")
 
     def _taste(self, _w, e):
+        self.tipp_weg()
+        if self.ebene and not self.warte_auf_taste:
+            return self._ebene_taste(e)
         if not self.warte_auf_taste:
             if e.keyval == Gdk.KEY_Escape:
                 self._abbrechen()
@@ -2388,6 +2860,11 @@ class Einstellungen:
         self.fenster.destroy()
 
     def _zerstoert(self, *_):
+        self.ebene = None
+        self.tipp_feld = None
+        if self.tipp_id:
+            GLib.source_remove(self.tipp_id)
+            self.tipp_id = None
         if self.warte_auf_taste:
             kuerzel_pausieren(False)
         if self.anim_id:
@@ -2528,6 +3005,117 @@ def mikrofon_pixbuf(groesse, farbe, kapsel_farbe=None):
     return Gdk.pixbuf_get_from_surface(fl, 0, 0, groesse, groesse)
 
 
+def oeffnen(ziel):
+    """Datei, Ordner oder Internetadresse mit dem Standardprogramm öffnen."""
+    if IST_WINDOWS:
+        os.startfile(ziel)  # noqa: S606
+    else:
+        subprocess.Popen(["open" if IST_MAC else "xdg-open", ziel])
+
+
+class Update:
+    """Sucht nach neuen Versionen und spielt sie auf Wunsch ein.
+
+    stand: "" (noch nicht gesucht), "aktuell", "offline", "neu", "laedt", "installiert",
+    "fertig" (Neustart nötig), "bereit" (Windows: Installer geladen),
+    "geladen" (liegt im Download-Ordner)."""
+
+    def __init__(self, app):
+        self.app = app
+        self.art = upd.art(PROGRAMM, GEFROREN)
+        self.stand, self.info, self.fehler = "", None, ""
+        self.anteil = 0.0
+        self.datei = self.befehl = None
+        self.zuletzt = None
+        self.sucht = False
+        GLib.timeout_add_seconds(20, lambda: (self.suchen(), False)[1])
+        GLib.timeout_add_seconds(24 * 3600, lambda: (self.suchen(), True)[1])
+
+    def _setzen(self, stand, **werte):
+        self.stand = stand
+        for name, wert in werte.items():
+            setattr(self, name, wert)
+        self.app.update_geaendert()
+        return False
+
+    def suchen(self, hoechstens_alle=0):
+        if self.sucht or self.stand in ("laedt", "installiert", "fertig", "bereit", "geladen"):
+            return
+        if self.zuletzt is not None and time.monotonic() - self.zuletzt < hoechstens_alle:
+            return
+        self.sucht = True
+        self.zuletzt = time.monotonic()
+
+        def arbeit():
+            try:
+                info = upd.suchen(VERSION, self.art, ssl_kontext())
+                GLib.idle_add(ende, "neu" if info else "aktuell", info)
+            except Exception:  # noqa: BLE001  (kein Netz, GitHub nicht erreichbar …)
+                GLib.idle_add(ende, "offline", None)
+
+        def ende(stand, info):
+            self.sucht = False
+            if stand == "offline" and self.info:
+                return False  # ein schon gefundenes Update bleibt sichtbar
+            return self._setzen(stand, info=info)
+
+        threading.Thread(target=arbeit, daemon=True).start()
+
+    def knopf(self):
+        """Was passiert beim Klick, abhängig vom Stand."""
+        if self.stand == "neu":
+            if self.info["datei"]:
+                self._laden()
+            else:
+                oeffnen(self.info["seite"])
+        elif self.stand == "geladen":
+            oeffnen(self.datei if IST_MAC else os.path.dirname(self.datei))
+        elif self.stand in ("fertig", "bereit"):
+            if self.app.pille.zustand in ("aufnahme", "arbeitet"):
+                self._setzen(self.stand, fehler="Bitte erst die Aufnahme beenden.")
+                return
+            try:
+                if self.stand == "bereit":
+                    upd.windows_setup_starten(self.datei)
+                else:
+                    upd.neustart(self.befehl)
+            except OSError as ex:
+                self._setzen(self.stand, fehler=f"Start fehlgeschlagen: {ex}")
+                return
+            Gtk.main_quit()
+
+    def _laden(self):
+        info = self.info
+        self._setzen("laedt", anteil=0.0, fehler="")
+        downloads = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) or \
+            os.path.join(HOME, "Downloads")
+
+        def arbeit():
+            try:
+                datei = upd.laden(info, upd.zielordner(self.art, downloads), ssl_kontext(),
+                                  lambda a: GLib.idle_add(
+                                      lambda: self._setzen("laedt", anteil=a)
+                                      if self.stand == "laedt" else False))
+                if self.art in ("appimage", "deb"):
+                    GLib.idle_add(lambda: self._setzen("installiert"))
+                    befehl = upd.einspielen(self.art, datei)
+                    GLib.idle_add(lambda: self._setzen("fertig", befehl=befehl))
+                elif self.art == "windows-setup":
+                    GLib.idle_add(lambda: self._setzen("bereit", datei=datei))
+                else:
+                    GLib.idle_add(lambda: self._setzen("geladen", datei=datei))
+            except upd.Abgebrochen:
+                GLib.idle_add(lambda: self._setzen("neu"))
+            except upd.UpdateFehler as ex:
+                text = str(ex)
+                GLib.idle_add(lambda: self._setzen("neu", fehler=text))
+            except Exception as ex:  # noqa: BLE001
+                text = f"Update fehlgeschlagen: {ex}"
+                GLib.idle_add(lambda: self._setzen("neu", fehler=text))
+
+        threading.Thread(target=arbeit, daemon=True).start()
+
+
 class App:
     def __init__(self):
         global _WIN_TASTE
@@ -2572,11 +3160,14 @@ class App:
             self.tray.connect("popup-menu", lambda _i, knopf, zeit: self.menue.popup(
                 None, None, None, None, knopf, zeit))
         self.menue = Gtk.Menu()
+        self._menue_einrichten()
         self.m_diktat = self._menuepunkt("Aufnahme starten", lambda: self.umschalten())
         self.m_pille = self._menuepunkt("Pille anzeigen", self._pille_umschalten)
         self.menue.append(Gtk.SeparatorMenuItem())
         self._menuepunkt("Einstellungen …", self.einstellungen_zeigen)
         self._menuepunkt("Verlauf öffnen", self.verlauf_oeffnen)
+        self.m_update = self._menuepunkt("Update", self.einstellungen_zeigen)
+        self.m_update.set_no_show_all(True)
         self.menue.append(Gtk.SeparatorMenuItem())
         self._menuepunkt("Beenden", Gtk.main_quit)
         self.menue.show_all()
@@ -2585,6 +3176,7 @@ class App:
         if IST_MAC:
             pf.nur_menueleiste()  # kein Symbol im Dock
         self.tray_aktualisieren()
+        self.update = Update(self)
 
     def _von_taste(self):
         self.umschalten()
@@ -2603,6 +3195,33 @@ class App:
         if schluessel not in self.win_symbole:
             self.win_symbole[schluessel] = mikrofon_pixbuf(32, farbe, TRAY_KAPSEL.get(zustand))
         return self.win_symbole[schluessel]
+
+    def _menue_einrichten(self):
+        """Menü neben der Uhr im eigenen Design statt im Systemdesign."""
+        self.menue.set_name("speecher-menue")
+        self.menue.set_reserve_toggle_size(False)
+        self.menue_css = Gtk.CssProvider()
+        self.menue_stand = None
+        schirm = Gdk.Screen.get_default()
+        Gtk.StyleContext.add_provider_for_screen(schirm, self.menue_css,
+                                                 Gtk.STYLE_PROVIDER_PRIORITY_USER + 1)
+        fenster = self.menue.get_toplevel()
+        fenster.set_name("speecher-menue-fenster")
+        visual = schirm.get_rgba_visual()
+        if visual:
+            fenster.set_visual(visual)
+        self.menue.connect("show", lambda *_: self._menue_farben())
+        self._menue_farben()
+
+    def _menue_farben(self):
+        farben = ebenen_farben(self.konfig)
+        schirm = Gdk.Screen.get_default()
+        # runde Ecken nur, wenn der Bildschirm durchsichtige Fenster kann (sonst schwarz)
+        rund = schirm.is_composited() and schirm.get_rgba_visual()
+        farben["radius"] = "14px" if rund else "0"
+        if farben != self.menue_stand:
+            self.menue_stand = farben
+            self.menue_css.load_from_data(MENUE_CSS.format(**farben).encode())
 
     def _menuepunkt(self, text, funktion):
         item = Gtk.MenuItem(label=text)
@@ -2661,6 +3280,16 @@ class App:
             self.einstellungen.zeigen()
         else:
             self.einstellungen = Einstellungen(self)
+        self.update.suchen(hoechstens_alle=600)
+
+    def update_geaendert(self):
+        """Stand der Update-Suche in Menü und Einstellungen zeigen."""
+        u = self.update
+        self.m_update.set_visible(bool(u.info))
+        if u.info:
+            self.m_update.set_label(f"Update auf {u.info['version']} …")
+        if self.einstellungen:
+            self.einstellungen.update_anzeigen()
 
     def verlauf_oeffnen(self):
         if not os.path.exists(VERLAUF):
@@ -2728,6 +3357,7 @@ def main():
             os.kill(pid, signale[arg])
         return 0
     umzug_von_diktat()
+    upd.alte_datei_entfernen()
 
     with open(PIDDATEI, "w") as f:
         f.write(str(os.getpid()))

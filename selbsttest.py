@@ -132,6 +132,30 @@ def selbsttest(sp, ordner):
         return ok, ""
     pruefe("Einstellungen öffnen", einstellungen)
 
+    def ebenen():
+        """Auswahlliste und Farbwahl im eigenen Design öffnen, wählen und schließen."""
+        app.einstellungen_zeigen()
+        warte(1.0)
+        e = app.einstellungen
+        vorher = e.entwurf["sprache"]
+        e.liste_zeigen(e.sprache)
+        warte(0.3)
+        zeilen = e.ebene["zeilen"]
+        andere = next(i for i, (w, _t) in enumerate(e.sprache.eintraege) if w != vorher)
+        zeilen[andere].clicked()
+        warte(0.2)
+        gewaehlt = e.entwurf["sprache"] == e.sprache.eintraege[andere][0] and e.ebene is None
+        e.sprache.waehlen(vorher)
+        e._eigene_farbe(e.eigene_knopf)
+        warte(0.3)
+        offen = e.ebene is not None
+        e.ebene_schliessen()
+        zu = e.ebene is None
+        e._abbrechen()
+        warte(0.3)
+        return gewaehlt and offen and zu, ""
+    pruefe("Auswahlliste und Farbwahl", ebenen)
+
     # ------------------------------------------------ Symbol in der Taskleiste
     def leiste():
         app.pille.zustand = "aufnahme"
