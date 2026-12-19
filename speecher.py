@@ -63,7 +63,7 @@ else:
     except (ValueError, ImportError):
         XApp = None
 
-VERSION = "1.6.1"
+VERSION = "1.6.2"
 HOME = os.path.expanduser("~")
 GEFROREN = getattr(sys, "frozen", False)  # mit PyInstaller gebaut (.exe / .app)
 PROGRAMM = sys.executable if GEFROREN else os.path.abspath(__file__)
@@ -106,6 +106,8 @@ else:
 KONFIG = os.path.join(KONFIG_ORDNER, "einstellungen.json")
 VERLAUF = os.path.join(DATENORDNER, "verlauf.txt")
 MESSUNGEN = os.path.join(DATENORDNER, "messungen.json")
+STERN = os.path.join(DATENORDNER, "stern.json")  # Zähler für die Bitte um einen GitHub-Stern
+STERN_NACH = 20  # so viele Diktate bis zur Bitte, nach „Später“ noch einmal so viele
 MODELL_ORDNER = [os.path.join(DATENORDNER, "modelle")]
 PORTDATEI = os.path.join(DATENORDNER, "instanz.port")  # Windows und macOS
 SPERRDATEI = os.path.join(DATENORDNER, "instanz.lock")  # nur macOS
@@ -1037,6 +1039,7 @@ class Pille:
             self.starten()
 
     def starten(self):
+        self.app.stern.weg()
         if self.zurueck_id:
             GLib.source_remove(self.zurueck_id)
             self.zurueck_id = None
@@ -1147,6 +1150,7 @@ class Pille:
             return False
         with open(VERLAUF, "a", encoding="utf-8") as f:
             f.write(f"[{datetime.datetime.now():%Y-%m-%d %H:%M:%S}]\n{text}\n\n")
+        self.app.stern.zaehlen()
         ablage = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
         ablage.set_text(text, -1)
         ablage.store()
@@ -1184,6 +1188,8 @@ class Pille:
         def zurueck():
             self.zurueck_id = None
             if self.zustand in ("fertig", "fehler"):
+                if self.zustand == "fertig":
+                    self.app.stern.anbieten()
                 if self.zustand == "fertig" and self.app.konfig.get("ausblenden_nach_einfuegen"):
                     self.schliessen()
                 else:
@@ -1946,6 +1952,13 @@ class Einstellungen:
         github.connect("clicked", lambda *_: oeffnen(upd.REPO))
         self.tipp(github, upd.REPO.replace("https://", ""))
         zeile.pack_end(github, False, False, 0)
+        self.stern_knopf = Gtk.Button(label="Stern geben")
+        self.stern_knopf.get_style_context().add_class("flach")
+        self.stern_knopf.get_style_context().add_class("verweis")
+        self.stern_knopf.set_valign(Gtk.Align.CENTER)
+        self.stern_knopf.connect("clicked", lambda *_: self.app.stern.geben())
+        self.tipp(self.stern_knopf, "Gefällt dir Speecher? Gib uns einen Stern auf GitHub.")
+        zeile.pack_end(self.stern_knopf, False, False, 0)
         self.update_knopf = Gtk.Button(label="Update")
         self.update_knopf.get_style_context().add_class("primaer")
         self.update_knopf.set_valign(Gtk.Align.CENTER)
@@ -1971,6 +1984,7 @@ class Einstellungen:
             "geladen": "Download öffnen",
         }.get(u.stand, "")
         self.update_knopf.set_visible(bool(text))
+        self.stern_knopf.set_visible(not text)  # der Update-Knopf braucht den Platz
         if text:
             self.update_knopf.set_label(text)
         self.update_knopf.set_sensitive(u.stand not in ("laedt", "installiert"))
@@ -2876,6 +2890,172 @@ class Einstellungen:
 
 
 # ======================================================================
+# Bitte um einen Stern auf GitHub
+# ======================================================================
+STERN_CSS = """
+#speecher-stern {{ background: transparent; }}
+#speecher-stern * {{ text-shadow: none; box-shadow: none; }}
+#speecher-stern label {{ color: {fg}; }}
+#speecher-stern .kasten {{ background: {ebene}; border: 1px solid {ebene_rand};
+  border-radius: {radius}; padding: 16px 18px; }}
+#speecher-stern .kopf {{ font-size: 15px; font-weight: 700; }}
+#speecher-stern .text {{ font-size: 13px; color: {dim}; }}
+#speecher-stern button {{ background-image: none; background: {fg_a08};
+  border: 1px solid {fg_a12}; border-radius: 10px; padding: 6px 14px; min-height: 0; }}
+#speecher-stern button:hover {{ background: {fg_a14}; }}
+#speecher-stern button:active {{ background: {akzent_a35}; }}
+#speecher-stern button.primaer {{ background: {akzent}; border-color: {akzent}; }}
+#speecher-stern button.primaer:hover {{ background: {akzent_hell}; }}
+#speecher-stern button.primaer label {{ color: {auf_akzent}; font-weight: 700; }}
+"""
+
+
+class SternBitte:
+    """Bittet nach einigen Diktaten um einen Stern, höchstens zweimal. Der Zähler bleibt auf
+    dem Computer. Das Fenster nimmt wie die Pille nie den Tastaturfokus."""
+
+    def __init__(self, app):
+        self.app = app
+        self.fenster = None
+        self.css = None
+        self.daten = dict(diktate=0, ab=STERN_NACH, spaeter=False, erledigt=False)
+        gespeichert = lade_json(STERN, {})
+        if isinstance(gespeichert, dict):
+            self.daten.update((n, w) for n, w in gespeichert.items()
+                              if type(w) is type(self.daten.get(n)))
+
+    def _sichern(self):
+        try:
+            schreibe_json(STERN, self.daten)
+        except OSError:
+            pass  # der Zähler darf das Diktieren nie stören
+
+    def zaehlen(self):
+        if not self.daten["erledigt"]:
+            self.daten["diktate"] += 1
+            self._sichern()
+
+    def anbieten(self):
+        """Nach dem Einfügen: zeigen, wenn genug diktiert wurde."""
+        if not self.daten["erledigt"] and self.daten["diktate"] >= self.daten["ab"] \
+                and not self.fenster and not self.app.einstellungen:
+            self._zeigen()
+
+    def geben(self):
+        self.daten["erledigt"] = True
+        self._sichern()
+        self._schliessen()
+        oeffnen(upd.REPO)
+
+    def weg(self):
+        """„Später“ oder nächstes Diktat: noch genau einmal fragen, danach nie wieder."""
+        if not self.fenster:
+            return
+        if self.daten["spaeter"]:
+            self.daten["erledigt"] = True
+        self.daten.update(spaeter=True, ab=self.daten["diktate"] + STERN_NACH)
+        self._sichern()
+        self._schliessen()
+
+    def _schliessen(self):
+        if self.fenster:
+            self.fenster.destroy()
+            self.fenster = None
+            Gtk.StyleContext.remove_provider_for_screen(Gdk.Screen.get_default(), self.css)
+
+    def _farben_laden(self, rund):
+        k = self.app.konfig
+        dunkel, akzent, fg, dim = design_farben(k)
+        self.css = Gtk.CssProvider()
+        self.css.load_from_data(STERN_CSS.format(
+            radius="16px" if rund else "0", dim=rgb_hex(*dim), akzent=rgb_hex(*akzent),
+            akzent_hell=rgb_hex(*mische(akzent, (1, 1, 1), 0.15)),
+            auf_akzent="#111318" if helligkeit(akzent) > 0.6 else "#ffffff",
+            fg_a08=rgba_css(fg, 0.08), fg_a14=rgba_css(fg, 0.14), **ebenen_farben(k)).encode())
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), self.css,
+                                                 Gtk.STYLE_PROVIDER_PRIORITY_USER + 1)
+
+    def _zeigen(self):
+        w = Gtk.Window(type=Gtk.WindowType.POPUP)
+        w.set_name("speecher-stern")
+        w.set_app_paintable(True)
+        schirm = w.get_screen()
+        visual = schirm.get_rgba_visual()
+        if visual:
+            w.set_visual(visual)
+        w.set_keep_above(True)
+        w.set_accept_focus(False)
+        w.set_focus_on_map(False)
+        w.set_skip_taskbar_hint(True)
+        self._farben_laden(bool(visual) and schirm.is_composited())
+
+        kasten = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        kasten.get_style_context().add_class("kasten")
+        kopf = Gtk.Box(spacing=8)
+        stern = Gtk.DrawingArea()
+        stern.set_size_request(20, 20)
+        stern.set_valign(Gtk.Align.CENTER)
+        stern.connect("draw", self._stern_zeichnen)
+        titel = Gtk.Label(label="Gefällt dir Speecher?", xalign=0)
+        titel.get_style_context().add_class("kopf")
+        kopf.pack_start(stern, False, False, 0)
+        kopf.pack_start(titel, True, True, 0)
+        text = Gtk.Label(label="Dann lass uns einen Stern auf GitHub da und hilf mit, dass unsere "
+                               "Community wächst. Danke für deinen Support!", xalign=0)
+        text.get_style_context().add_class("text")
+        text.set_line_wrap(True)
+        text.set_width_chars(42)
+        text.set_max_width_chars(42)
+        knoepfe = Gtk.Box(spacing=8)
+        knoepfe.set_margin_top(6)
+        self.knopf_geben = Gtk.Button(label="Stern geben")
+        self.knopf_geben.get_style_context().add_class("primaer")
+        self.knopf_geben.connect("clicked", lambda *_: self.geben())
+        self.knopf_spaeter = Gtk.Button(label="Später")
+        self.knopf_spaeter.connect("clicked", lambda *_: self.weg())
+        for knopf in (self.knopf_geben, self.knopf_spaeter):
+            knopf.set_can_focus(False)
+            knoepfe.pack_end(knopf, False, False, 0)
+        for teil in (kopf, text, knoepfe):
+            kasten.pack_start(teil, False, False, 0)
+        w.add(kasten)
+        kasten.show_all()
+        self.fenster = w
+        self._platzieren()
+        w.show()
+
+    def _platzieren(self):
+        """Über die Pille, bei Platzmangel darunter, immer ganz auf dem Bildschirm."""
+        pille = self.app.pille
+        px, py = pille.fenster.get_position()
+        pb, ph = pille.masse()
+        b = self.fenster.get_preferred_width()[1]
+        h = self.fenster.get_preferred_height_for_width(b)[1]
+        g = Gdk.Display.get_default().get_monitor_at_point(
+            px + pb // 2, py + ph // 2).get_workarea()
+        x = max(g.x + 8, min(g.x + g.width - b - 8, px + (pb - b) // 2))
+        y = py - h - 10
+        if y < g.y:
+            y = min(py + ph + 10, g.y + g.height - h)
+        self.fenster.move(int(x), int(y))
+
+    def _stern_zeichnen(self, flaeche, cr):
+        akzent = design_farben(self.app.konfig)[1]
+        mx, my = flaeche.get_allocated_width() / 2, flaeche.get_allocated_height() / 2 + 0.6
+        for i in range(10):
+            r = 8.2 if i % 2 == 0 else 3.7
+            a = -math.pi / 2 + i * math.pi / 5
+            cr.line_to(mx + r * math.cos(a), my + r * math.sin(a))
+        cr.close_path()
+        cr.set_source_rgb(*akzent)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        cr.set_line_width(2)
+        cr.fill_preserve()
+        cr.stroke()
+        return False
+
+
+# ======================================================================
 # Anwendung mit Symbol neben der Uhr
 # ======================================================================
 # ---------------- Symbol neben der Uhr während der Aufnahme ----------------
@@ -3140,6 +3320,7 @@ class App:
 
         self.tasten_aufnahme = False
         self.einstellungen = None
+        self.stern = SternBitte(self)
         self.pille = Pille(self)
 
         self.tray_bilder = {}

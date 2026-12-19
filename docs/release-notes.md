@@ -1,11 +1,9 @@
 **Speecher – lokales Diktieren für Linux, Windows und macOS.**
 
-Neu in 1.6.1:
+Neu in 1.6.2:
 
-- Updates direkt in der App: Oben in den Einstellungen und im Menü erscheint, wenn es eine neue Version gibt
-- Link zu GitHub oben in den Einstellungen
-- Auswahllisten, Farbwahl, Hinweise und das Menü neben der Uhr im eigenen Design, in Hell und Dunkel lesbar
-- Viele kleine Darstellungsfehler behoben
+- Nach 20 Diktaten fragt Speecher einmal, ob du einen Stern auf GitHub geben magst. Mit „Später“ kommt die Frage noch ein letztes Mal, danach nie wieder. Gezählt wird nur auf deinem Computer.
+- Link „Stern geben“ oben in den Einstellungen
 
 Downloads:
 

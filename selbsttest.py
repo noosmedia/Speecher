@@ -156,6 +156,23 @@ def selbsttest(sp, ordner):
         return gewaehlt and offen and zu, ""
     pruefe("Auswahlliste und Farbwahl", ebenen)
 
+    def stern():
+        """Bitte um einen Stern: erscheint nach genug Diktaten, „Später“ schließt sie."""
+        s = app.stern
+        vorher = dict(s.daten)
+        s._sichern = lambda: None  # den echten Zähler nicht anfassen
+        s.daten.update(diktate=sp.STERN_NACH, ab=sp.STERN_NACH, spaeter=False, erledigt=False)
+        s.anbieten()
+        warte(0.5)
+        offen = s.fenster is not None and s.fenster.get_visible()
+        s.knopf_spaeter.clicked()
+        warte(0.2)
+        zu = s.fenster is None and s.daten["ab"] == 2 * sp.STERN_NACH
+        del s._sichern
+        s.daten = vorher
+        return offen and zu, ""
+    pruefe("Bitte um einen Stern", stern)
+
     # ------------------------------------------------ Symbol in der Taskleiste
     def leiste():
         app.pille.zustand = "aufnahme"
